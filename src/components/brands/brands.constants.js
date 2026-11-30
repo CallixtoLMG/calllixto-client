@@ -4,7 +4,6 @@ import { POPUP_POSITIONS, CONTENT_SIZES, COLORS, FIELD_LABELS } from '@/common/c
 import { Popup } from 'semantic-ui-react';
 
 export const GET_BRAND_QUERY_KEY = 'getBrand';
-export const LIST_BRANDS_QUERY_KEY = 'listBrands';
 export const BRANDS_FILTERS_KEY = 'brandsFilters';
 export const BRAND_SORT_FIELDS = { id: 'id', name: 'name', state: 'state' };
 

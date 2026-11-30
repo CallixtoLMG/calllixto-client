@@ -1,3 +1,5 @@
+import { activeBrandSearch } from "@/api/brands";
+import { activeSupplierSearch } from "@/api/suppliers";
 import { SubmitAndRestore } from "@/common/components/buttons";
 import { FieldsContainer, Form, FormField, Icon, Message } from "@/common/components/custom";
 import {
@@ -5,7 +7,7 @@ import {
   IconedButtonControlled,
   PercentField,
   PriceControlled,
-  SearchControlled,
+  RemoteSearchControlled,
   TextAreaControlled,
   TextControlled,
   TextField
@@ -23,7 +25,7 @@ import { EMPTY_PRODUCT, MEASSURE_UNITS } from "../products.constants";
 import { calculateMargin, calculatePriceFromMargin, getBrandId, getMargin, getProductId, getSupplierId, isProductDeleted } from "../products.utils";
 
 const ProductForm = forwardRef(({
-  product, onSubmit, brands, suppliers, isUpdating, isLoading, view, isDeletePending, blacklist },
+  product, onSubmit, isUpdating, isLoading, view, isDeletePending, blacklist },
   ref) => {
   const initialMargin = getMargin(product?.price, product?.cost);
   const getInitialValues = (product) => ({
@@ -127,14 +129,14 @@ const ProductForm = forwardRef(({
           ) : (
             <>
               <FormField flex="1">
-                <SearchControlled
+                <RemoteSearchControlled
                   clearable
                   disabled={isUpdating || isLoading}
                   name="supplier"
                   label="Proveedor"
                   placeholder="Suministro Estrella"
                   dataTestId="product-supplier-search"
-                  persistSelection
+                  search={activeSupplierSearch}
                   required
                   rules={{
                     validate: {
@@ -143,8 +145,6 @@ const ProductForm = forwardRef(({
                         value?.state === SUPPLIER_STATES.ACTIVE.id || 'No es posible usar un proveedor inactivo.',
                     },
                   }}
-                  elements={suppliers}
-                  searchFields={['name', 'id']}
                   getResultProps={(supplier) => ({
                     key: supplier.id,
                     title: supplier.name ?? "",
@@ -164,14 +164,14 @@ const ProductForm = forwardRef(({
                 />
               </FormField>
               <FormField flex="1">
-                <SearchControlled
+                <RemoteSearchControlled
                   clearable
                   disabled={isUpdating || isLoading}
                   name="brand"
                   label="Marca"
                   placeholder="CallixtoGLM"
                   dataTestId="product-brand-search"
-                  persistSelection
+                  search={activeBrandSearch}
                   required
                   rules={{
                     validate: {
@@ -180,8 +180,6 @@ const ProductForm = forwardRef(({
                         value?.state === BRAND_STATES.ACTIVE.id || 'No es posible usar una marca inactiva.',
                     },
                   }}
-                  elements={brands}
-                  searchFields={['name', 'id']}
                   getResultProps={(brand) => ({
                     key: brand.id,
                     title: brand.name ?? "",

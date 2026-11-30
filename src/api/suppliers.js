@@ -1,10 +1,11 @@
 import { ENTITIES, INACTIVE, IN_MS, SET_STATE } from "@/common/constants";
-import { GET_SUPPLIER_QUERY_KEY, LIST_SUPPLIERS_QUERY_KEY } from "@/components/suppliers/suppliers.constants";
+import { GET_SUPPLIER_QUERY_KEY, SUPPLIER_STATES } from "@/components/suppliers/suppliers.constants";
 import { PATHS } from "@/fetchUrls";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getInstance } from "./axios";
 import { useCreateItem, useDeleteItem, useEditItem, usePostUpdateItem } from "./common";
 import { fetchAllListPages, invalidateServerLists, usePagedList } from "./pagedLists";
+import { createIdOrNameSearch, invalidateRemoteSearch } from "./remoteSearch";
 
 export const usePagedSuppliers = (state) => usePagedList({ ...state, entity: ENTITIES.SUPPLIERS, url: PATHS.SUPPLIERS });
 
@@ -12,18 +13,14 @@ export const fetchSuppliersForExport = ({ appliedFilters, sort, order }) => fetc
   entity: ENTITIES.SUPPLIERS, url: PATHS.SUPPLIERS, filters: appliedFilters, sort, order,
 });
 
-export function useListSuppliers() {
-  const query = useQuery({
-    queryKey: [LIST_SUPPLIERS_QUERY_KEY],
-    queryFn: async ({ signal }) => ({ suppliers: await fetchAllListPages({
-      entity: ENTITIES.SUPPLIERS, url: PATHS.SUPPLIERS, signal,
-    }) }),
-    retry: false,
-    staleTime: 0,
-  });
+export const activeSupplierSearch = createIdOrNameSearch({
+  entity: ENTITIES.SUPPLIERS, url: PATHS.SUPPLIERS, filters: { state: SUPPLIER_STATES.ACTIVE.id },
+});
 
-  return query;
-};
+const invalidateSuppliers = (queryClient) => Promise.all([
+  invalidateServerLists(queryClient, ENTITIES.SUPPLIERS),
+  invalidateRemoteSearch(queryClient, ENTITIES.SUPPLIERS),
+]);
 
 export function useGetSupplier(id) {
   const getSupplier = async (id) => {
@@ -58,9 +55,8 @@ export const useCreateSupplier = () => {
       url: PATHS.SUPPLIERS,
       value: supplier,
       responseEntity: ENTITIES.SUPPLIER,
-      invalidateQueries: [[LIST_SUPPLIERS_QUERY_KEY]],
     });
-    if (data?.statusOk) await invalidateServerLists(queryClient, ENTITIES.SUPPLIERS);
+    if (data?.statusOk) await invalidateSuppliers(queryClient);
     return data;
   };
 
@@ -77,10 +73,9 @@ export const useDeleteSupplier = () => {
       skipStorageUpdate: true,
       id,
       url: `${PATHS.SUPPLIERS}/${id}`,
-      invalidateQueries: [[LIST_SUPPLIERS_QUERY_KEY]]
     });
 
-    if (response?.statusOk) await invalidateServerLists(queryClient, ENTITIES.SUPPLIERS);
+    if (response?.statusOk) await invalidateSuppliers(queryClient);
     return response;
   };
 
@@ -101,10 +96,10 @@ export const useEditSupplier = () => {
       value: supplier,
       key: "id",
       responseEntity: ENTITIES.SUPPLIER,
-      invalidateQueries: [[LIST_SUPPLIERS_QUERY_KEY], [GET_SUPPLIER_QUERY_KEY, supplier.id]]
+      invalidateQueries: [[GET_SUPPLIER_QUERY_KEY, supplier.id]]
     });
 
-    if (response?.statusOk) await invalidateServerLists(queryClient, ENTITIES.SUPPLIERS);
+    if (response?.statusOk) await invalidateSuppliers(queryClient);
     return response;
   };
 
@@ -126,12 +121,9 @@ export const useSetSupplierState = () => {
         ...(state === INACTIVE && { inactiveReason }),
       },
       responseEntity: ENTITIES.SUPPLIER,
-      invalidateQueries: [
-        [LIST_SUPPLIERS_QUERY_KEY],
-        [GET_SUPPLIER_QUERY_KEY, id],
-      ],
+      invalidateQueries: [[GET_SUPPLIER_QUERY_KEY, id]],
     });
-    if (data?.statusOk) await invalidateServerLists(queryClient, ENTITIES.SUPPLIERS);
+    if (data?.statusOk) await invalidateSuppliers(queryClient);
     return data;
   };
 

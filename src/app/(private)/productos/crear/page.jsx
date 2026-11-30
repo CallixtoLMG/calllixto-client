@@ -1,9 +1,7 @@
 "use client";
 import { useUserContext } from "@/User";
-import { useListBrands } from "@/api/brands";
 import { useCreateProduct } from "@/api/products";
 import { useGetSetting } from "@/api/settings";
-import { useListSuppliers } from "@/api/suppliers";
 import UnsavedChangesModal from "@/common/components/modals/ModalUnsavedChanges";
 import { ENTITIES, PAGES } from "@/common/constants";
 import { Loader, useBreadcrumContext, useNavActionsContext } from "@/components/layout";
@@ -18,8 +16,6 @@ import { toast } from "react-hot-toast";
 const CreateProduct = () => {
   const { userData } = useUserContext();
   const { push } = useRouter();
-  const { data: brands, isLoading: isLoadingBrands, refetch: refetchBrands, isRefetching: isBrandsRefetching } = useListBrands();
-  const { data: suppliers, isLoading: isLoadingSuppliers, refetch: refetchSuppliers, isRefetching: isSupplierRefetching } = useListSuppliers();
   const { data: blacklist, refetch: refetchBlacklist } = useGetSetting(ENTITIES.PRODUCT);
   const { setLabels } = useBreadcrumContext();
   const { resetActions } = useNavActionsContext();
@@ -35,8 +31,6 @@ const CreateProduct = () => {
 
   useEffect(() => {
     resetActions();
-    refetchBrands();
-    refetchSuppliers();
     refetchBlacklist();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -75,11 +69,9 @@ const CreateProduct = () => {
   }
 
   return (
-    <Loader active={isLoadingBrands || isLoadingSuppliers || isBrandsRefetching || isSupplierRefetching}>
+    <>
       <ProductForm
         ref={formRef}
-        brands={brands?.brands ?? []}
-        suppliers={suppliers?.suppliers ?? []}
         onSubmit={mutate}
         isLoading={isPending}
         blacklist={blacklist?.blacklist}
@@ -89,7 +81,7 @@ const CreateProduct = () => {
         onDiscard={productUnsaved.handleDiscard}
         onContinue={productUnsaved.handleContinue}
       />
-    </Loader>
+    </>
   )
 };
 

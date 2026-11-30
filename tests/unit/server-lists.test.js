@@ -190,7 +190,8 @@ test("successful Brand mutations refresh the active page and recount; failed mut
   const brands = load("src/api/brands.js", {
     "./pagedLists": list.paged, "./axios": { getInstance: () => list.api }, "./common": common,
     "@/common/constants": constants, "@/common/utils": {}, "@/fetchUrls": { PATHS: { BRANDS: "brands" } },
-    "@/components/brands/brands.constants": { LIST_BRANDS_QUERY_KEY: "listBrands" },
+    "@/components/brands/brands.constants": { BRAND_STATES: { ACTIVE: { id: "ACTIVE" } } },
+    "./remoteSearch": load("src/api/remoteSearch.js", { "./pagedLists": list.paged }),
   });
   for (const hook of ["useCreateBrand", "useEditBrand", "useDeleteBrand", "useSetBrandState"]) {
     let mutate;
@@ -217,7 +218,9 @@ test("export returns all applied matches with three numeric pages, without chang
   } }));
   const { fetchBrandsForExport } = load("src/api/brands.js", {
     "./pagedLists": list.paged, "./axios": {}, "./common": {}, "@/common/constants": constants,
-    "@/fetchUrls": { PATHS: { BRANDS: "brands" } }, "@/components/brands/brands.constants": {},
+    "@/fetchUrls": { PATHS: { BRANDS: "brands" } },
+    "@/components/brands/brands.constants": { BRAND_STATES: { ACTIVE: { id: "ACTIVE" } } },
+    "./remoteSearch": load("src/api/remoteSearch.js", { "./pagedLists": list.paged }),
   });
   const appliedFilters = { id: "", name: "Applied", state: "ACTIVE" };
   const state = { ...list.initial, pageNumber: 4, appliedFilters, sort: "name", order: "DESC", draft: { name: "Ignored" } };

@@ -73,6 +73,7 @@ for (const config of [
       "@/common/constants": constants, "@/common/utils": {}, "@/fetchUrls": { PATHS: constants.ENTITIES },
       [`@/components/${config.entity}/${config.entity}.constants`]: entityConstants,
       "./axios": axios, "./common": common, "./pagedLists": { ...paged, usePagedList: (options) => options },
+      "./remoteSearch": load("src/api/remoteSearch.js", { "./pagedLists": paged }),
     });
     const state = { appliedFilters: config.filters, pageNumber: 1, pageSize: 20, sort: "id", order: "ASC", hydrated: true };
     const options = (value) => paged.serverListQueryOptions(client, api[`usePaged${collection}`](value));

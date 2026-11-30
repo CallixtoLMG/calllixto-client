@@ -220,20 +220,40 @@ test("Settings uses one direct GET without a count contract", async (t) => {
   assert.equal(a.calls[0].params, undefined);
 });
 
-test("Brand/Supplier dropdown catalogs keep complete numeric collections", async (t) => {
+test("Brand/Supplier suggestions request one page per field, merge by ID, and invalidate on CRUD", async (t) => {
   for (const entity of ["brands", "suppliers"]) {
     const a = createAdapter(t);
-    const name = entity === "brands" ? "Brands" : "Suppliers";
+    const name = entity === "brands" ? "Brand" : "Supplier";
+    const exact = { id: "VA", state: "ACTIVE" };
+    const nameMatches = Array.from({ length: 19 }, (_, id) => ({ id: `name-${id}`, state: "ACTIVE" }));
+    const axios = { getInstance: () => ({
+      get: async (url, options) => {
+        a.calls.push({ url, ...options });
+        return { data: { statusOk: true, [url]: options.params.id ? [{ id: "VA1" }, exact] : [...nameMatches, exact] } };
+      },
+    }) };
+    const paged = load("src/api/pagedLists.js", { "./axios": axios });
+    const remoteSearch = load("src/api/remoteSearch.js", { "./pagedLists": paged });
     const api = load(`src/api/${entity}.js`, {
       "@/common/constants": constants, "@/fetchUrls": { PATHS: constants.ENTITIES },
-      [`@/components/${entity}/${entity}.constants`]: { [`LIST_${entity.toUpperCase()}_QUERY_KEY`]: entity },
-      "./axios": a.axios, "./common": a.common, "./pagedLists": a.paged,
+      [`@/components/${entity}/${entity}.constants`]: { [`${name.toUpperCase()}_STATES`]: { ACTIVE: { id: "ACTIVE" } } },
+      "./axios": axios, "./common": a.common, "./pagedLists": paged, "./remoteSearch": remoteSearch,
     });
-    a.hook(api[`useList${name}`]);
-    const query = a.client.getQueryCache().find({ queryKey: [entity] });
-    const result = await a.client.fetchQuery(query.options);
-    assert.equal(result[entity].length, 1200);
-    assert.deepEqual(a.calls.map(({ params }) => params.pageNumber), [1, 2, 3]);
+    const adapter = api[`active${name}Search`];
+    const queryKey = remoteSearch.remoteSearchKeys.term({ ...adapter, accountId: "account-a", term: "va" });
+    const fetch = () => a.client.fetchQuery({ queryKey, queryFn: ({ signal }) => adapter.search({ term: "va", signal }) });
+    assert.deepEqual(plain(await fetch()), [exact, ...nameMatches]);
+    assert.deepEqual(plain(a.calls.map(({ url, params }) => ({ url, params }))), ["id", "name"].map((field) => ({
+      url: entity, params: { state: "ACTIVE", [field]: "va", pageNumber: 1, pageSize: 20, count: false },
+    })));
+    assert.ok(a.calls[0].signal instanceof AbortSignal);
+    assert.equal(a.calls[0].signal, a.calls[1].signal);
+
+    for (const action of [`useCreate${name}`, `useEdit${name}`, `useSet${name}State`, `useDelete${name}`]) {
+      a.client.setQueryData(queryKey, [exact]);
+      await a.hook(api[action])({ id: "VA", state: "INACTIVE" });
+      assert.ok(a.client.getQueryState(queryKey).isInvalidated, action);
+    }
   }
 });
 

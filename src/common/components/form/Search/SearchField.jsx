@@ -37,18 +37,21 @@ const SearchField = forwardRef(
       onQueryChange,
       resultRenderer,
       dataTestId,
+      remoteSearch,
     },
     ref
   ) => {
     const [query, setQuery] = useState('');
     const [filtered, setFiltered] = useState(elements);
     const [loading, setLoading] = useState(false);
+    const isRemote = !!remoteSearch;
     const fields = useMemo(() => searchFields, [searchFields]);
     const matchesOnSomeField = useCallback((element, word) => {
       return fields.some(field => normalizeText(get(element, field)).includes(word))
     }, [fields]);
 
     useEffect(() => {
+      if (isRemote) return;
       setLoading(true);
 
       const debouncedSearch = debounce(() => {
@@ -74,24 +77,38 @@ const SearchField = forwardRef(
 
       return () => debouncedSearch.cancel();
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [elements, query]);
+    }, [elements, query, isRemote]);
 
     useEffect(() => {
-      if (value == null) {
+      if (!isRemote && value == null) {
         setQuery('');
         onQueryChange?.('');
       }
-    }, [value, onQueryChange]);
+    }, [value, onQueryChange, isRemote]);
 
     const handleKeyDown = (e) => {
-      if (e.key === 'Backspace' && value != null) {
-        onSelect(null);
-      }
+      if (e.key !== 'Backspace' || value == null) return;
+      if (isRemote && remoteSearch.input !== null) return;
+      if (isRemote) e.preventDefault();
+      onSelect(null);
     };
 
     const handleChange = (_, { value: inputValue }) => {
+      if (isRemote) {
+        remoteSearch.onInputChange(inputValue);
+        return;
+      }
       setQuery(inputValue);
       onQueryChange?.(inputValue);
+    };
+
+    const clearInput = () => {
+      if (isRemote) {
+        remoteSearch.onInputChange(null);
+        return;
+      }
+      setQuery('');
+      onQueryChange?.('');
     };
 
     const handleSelect = (_, { result }) => {
@@ -99,18 +116,20 @@ const SearchField = forwardRef(
 
       onSelect(selectedOption);
       onAfterChange?.(selectedOption);
-      onQueryChange?.(getDisplayValue(selectedOption));
+      if (isRemote) {
+        clearInput();
+      } else {
+        onQueryChange?.(getDisplayValue(selectedOption));
+      }
 
       if (clearAfterSelect) {
-        setQuery('');
-        onQueryChange?.('');
+        if (!isRemote) clearInput();
         onSelect(null);
       }
     };
 
     const handleClear = () => {
-      setQuery('');
-      onQueryChange?.('');
+      clearInput();
       onSelect(null);
     };
 
@@ -139,16 +158,17 @@ const SearchField = forwardRef(
         required={required}
         label={label}
         placeholder={placeholder ?? label}
-        minCharacters={minCharacters}
-        noResultsMessage={noResultsMessage}
+        minCharacters={isRemote ? 0 : minCharacters}
+        noResultsMessage={isRemote ? remoteSearch.message : noResultsMessage}
         control={Search}
-        loading={loading}
-        results={filtered.slice(0, maxResults).map(getResultProps)}
+        loading={isRemote ? remoteSearch.loading : loading}
+        results={(isRemote ? remoteSearch.results : filtered.slice(0, maxResults)).map(getResultProps)}
         resultRenderer={resultRenderer}
-        value={hasSelectedValue ? getDisplayValue(value) : query}
+        value={remoteSearch?.input ?? (hasSelectedValue ? getDisplayValue(value) : query)}
         onSearchChange={handleChange}
         onKeyDown={handleKeyDown}
         onResultSelect={handleSelect}
+        {...(isRemote && { onBlur: clearInput })}
         disabled={disabled}
         error={error}
         data-testid={dataTestId}
