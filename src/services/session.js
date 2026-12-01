@@ -111,7 +111,14 @@ export const getUserData = () => {
 };
 
 export const setUserData = (userData) => {
-  setCookie(USER_DATA_KEY, encodeJson(userData), getDefaultExpiration());
+  const role = userData?.role ?? userData?.roles?.[0];
+  let sessionData = userData;
+  if (isCallixtoUser(role) && userData.selectedAccount) {
+    // The selected account is reconstructed from accounts.items when loading the session.
+    sessionData = { ...userData };
+    delete sessionData.selectedAccount;
+  }
+  setCookie(USER_DATA_KEY, encodeJson(sessionData), getDefaultExpiration());
 };
 
 export const getSavedSelectedAccountId = () => getCookie(SELECTED_ACCOUNT_KEY);
