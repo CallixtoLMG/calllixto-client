@@ -66,7 +66,7 @@ test("BudgetForm imports successfully and builds attributes from the shared prod
   assert.equal(typeof BudgetForm, "function");
 });
 
-const createAdapter = (t, total = 1200) => {
+const createAdapter = (t, total = 1200, { searchResults = [], productDetail } = {}) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   t.after(() => client.clear());
   const calls = [];
@@ -76,6 +76,8 @@ const createAdapter = (t, total = 1200) => {
     get: async (url, options = {}) => {
       calls.push({ url, ...options });
       if (url === "settings") return { data: { statusOk: true, settings: [{ entity: "products" }] } };
+      if (url.startsWith("products/")) return { data: { product: productDetail } };
+      if (options.params.search) return { data: { statusOk: true, products: searchResults } };
       const { pageNumber, pageSize, supplierId = "ALL" } = options.params;
       if (pageNumber === failPage) throw new Error("Page failed");
       const length = Math.max(0, Math.min(pageSize, total - (pageNumber - 1) * pageSize));
@@ -85,9 +87,10 @@ const createAdapter = (t, total = 1200) => {
     delete: async () => ({ data: mutationResult }),
   }) };
   const paged = load("src/api/pagedLists.js", { "./axios": axios });
+  const remote = load("src/api/remoteSearch.js", { "./pagedLists": paged });
   const catalogs = load("src/api/productCatalogs.js", {
     "@/common/constants": constants, "@/components/products/products.utils": productUtils,
-    "@/fetchUrls": { PATHS: constants.ENTITIES }, "./pagedLists": paged,
+    "@/fetchUrls": { PATHS: constants.ENTITIES }, "./pagedLists": paged, "./remoteSearch": remote,
   });
   const common = Object.fromEntries(["useCreateItem", "useEditItem", "useDeleteItem", "usePostUpdateItem", "useBatchDeleteItem"]
     .map((name) => [name, () => async () => mutationResult]));
@@ -99,6 +102,7 @@ const createAdapter = (t, total = 1200) => {
     "@/common/constants": constants, "@/components/products/products.constants": productConstants,
     "@/fetchUrls": { PATHS: constants.ENTITIES, SUPPLIER: "supplier" }, "./axios": axios,
     "./pagedLists": { ...paged, usePagedList: (state) => state }, "./productCatalogs": catalogs, "./common": common,
+    "./remoteSearch": remote,
   });
   const hook = (fn) => {
     let result;
@@ -109,6 +113,54 @@ const createAdapter = (t, total = 1200) => {
   return { client, calls, paged, catalogs, api, hook, common, axios,
     fail: (page) => { failPage = page; }, failMutation: () => { mutationResult = { statusOk: false }; } };
 };
+
+test("Budget product search sends one bounded GET and keeps out-of-stock matches", async (t) => {
+  const searchResults = [
+    { id: "ABCD1", state: "ACTIVE" },
+    { id: "ABCD2", state: "OOS", stock: 0 },
+    { id: "ABCD3", state: "INACTIVE" },
+    { id: "ABCD4", state: "DELETED" },
+  ];
+  const { api, calls } = createAdapter(t, 0, { searchResults });
+  const signal = new AbortController().signal;
+
+  const results = await api.budgetProductSearch.search({ term: "abcd2", signal });
+
+  assert.deepEqual(plain(results), [searchResults[1], searchResults[0]]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "products");
+  assert.equal(calls[0].signal, signal);
+  assert.deepEqual(plain(calls[0].params), {
+    search: "abcd2", pageNumber: 1, pageSize: 20, count: false,
+  });
+});
+
+test("Budget product selection loads only missing detail and keeps zero prices and stock", async (t) => {
+  const productDetail = {
+    id: "ABCD2", state: "OOS", name: "Producto", price: 0, stock: 0, stockControl: true,
+    editablePrice: true, fractionConfig: { active: true, unit: "mt" },
+  };
+  const { api, calls } = createAdapter(t, 0, { productDetail });
+  const signal = new AbortController().signal;
+
+  assert.equal(await api.resolveBudgetProduct(productDetail, signal), productDetail);
+  assert.equal(calls.length, 0);
+
+  const partial = { id: "ABCD2", name: "Producto", tags: ["OFERTA"] };
+  assert.deepEqual(plain(await api.resolveBudgetProduct(partial, signal)), { ...productDetail, tags: ["OFERTA"] });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "products/ABCD2");
+  assert.equal(calls[0].signal, signal);
+  await assert.rejects(api.resolveBudgetProduct({ id: "ABCD1", name: "Otro" }, signal), /datos del producto/);
+});
+
+test("Budget product selection rejects a product made inactive after search", async (t) => {
+  const productDetail = { id: "ABCD2", state: "INACTIVE", name: "Producto", price: 10 };
+  const { api, calls } = createAdapter(t, 0, { productDetail });
+
+  await assert.rejects(api.resolveBudgetProduct({ id: "ABCD2", state: "OOS" }), /ya no está disponible/);
+  assert.equal(calls.length, 1);
+});
 
 for (const total of [500, 1200]) {
   test(`product catalog: ${total} items, finite numeric pages, ignores compatibility cursor`, async (t) => {
@@ -176,7 +228,7 @@ test("products list adapter sends filters, paging and sorting; export uses all a
   }
 });
 
-test("CRUD and supplier deletion invalidate the affected supplier, catalog and visible list", async (t) => {
+test("CRUD and supplier deletion invalidate the affected supplier, catalog, suggestions and visible list", async (t) => {
   const { client, calls, paged, catalogs, api, hook, failMutation } = createAdapter(t, 1);
   const filters = { id: "", name: "", state: "" };
   const state = { appliedFilters: filters, pageNumber: 1, pageSize: 20, hydrated: true };
@@ -185,24 +237,29 @@ test("CRUD and supplier deletion invalidate the affected supplier, catalog and v
   await observer.refetch();
   const va = catalogs.productCatalogKeys.supplier("VA");
   const xx = catalogs.productCatalogKeys.supplier("XX");
+  const suggestions = ["remoteSearch", "products", "account", "ab"];
   for (const [name, value] of [
     ["useCreateProduct", { id: "VABB001" }], ["useEditProduct", { id: "VABB001" }],
     ["useDeleteProduct", "VABB001"], ["useSetProductState", { id: "VABB001" }],
     ["useRecoverProduct", { id: "VABB001" }], ["useBatchDeleteProducts", ["VABB001"]], ["useDeleteBySupplierId", "VA"],
   ]) {
     client.setQueryData(va, []); client.setQueryData(xx, []); client.setQueryData(catalogs.productCatalogKeys.all, { products: [] });
+    client.setQueryData(suggestions, []);
     const before = calls.length;
     await hook(api[name])(value);
     assert.equal(client.getQueryState(va).isInvalidated, true, name);
     assert.equal(client.getQueryState(xx).isInvalidated, false, name);
     assert.equal(client.getQueryState(catalogs.productCatalogKeys.all).isInvalidated, true, name);
+    assert.equal(client.getQueryState(suggestions).isInvalidated, true, name);
     assert.equal(calls.length, before + 1, name);
     assert.equal(calls.at(-1).params.count, true, name);
   }
   client.setQueryData(va, []);
+  client.setQueryData(suggestions, []);
   failMutation();
   await hook(api.useEditProduct)({ id: "VABB001" });
   assert.equal(client.getQueryState(va).isInvalidated, false);
+  assert.equal(client.getQueryState(suggestions).isInvalidated, false);
 });
 
 test("Settings uses one direct GET without a count contract", async (t) => {
@@ -220,7 +277,7 @@ test("Settings uses one direct GET without a count contract", async (t) => {
   assert.equal(a.calls[0].params, undefined);
 });
 
-test("Brand/Supplier suggestions request one page per field, merge by ID, and invalidate on CRUD", async (t) => {
+test("Brand/Supplier suggestions request one OR page, deduplicate by ID, and invalidate on CRUD", async (t) => {
   for (const entity of ["brands", "suppliers"]) {
     const a = createAdapter(t);
     const name = entity === "brands" ? "Brand" : "Supplier";
@@ -229,7 +286,7 @@ test("Brand/Supplier suggestions request one page per field, merge by ID, and in
     const axios = { getInstance: () => ({
       get: async (url, options) => {
         a.calls.push({ url, ...options });
-        return { data: { statusOk: true, [url]: options.params.id ? [{ id: "VA1" }, exact] : [...nameMatches, exact] } };
+        return { data: { statusOk: true, [url]: [...nameMatches, exact, exact, { id: "VA1" }] } };
       },
     }) };
     const paged = load("src/api/pagedLists.js", { "./axios": axios });
@@ -243,11 +300,10 @@ test("Brand/Supplier suggestions request one page per field, merge by ID, and in
     const queryKey = remoteSearch.remoteSearchKeys.term({ ...adapter, accountId: "account-a", term: "va" });
     const fetch = () => a.client.fetchQuery({ queryKey, queryFn: ({ signal }) => adapter.search({ term: "va", signal }) });
     assert.deepEqual(plain(await fetch()), [exact, ...nameMatches]);
-    assert.deepEqual(plain(a.calls.map(({ url, params }) => ({ url, params }))), ["id", "name"].map((field) => ({
-      url: entity, params: { state: "ACTIVE", [field]: "va", pageNumber: 1, pageSize: 20, count: false },
-    })));
+    assert.deepEqual(plain(a.calls.map(({ url, params }) => ({ url, params }))), [{
+      url: entity, params: { state: "ACTIVE", search: "va", pageNumber: 1, pageSize: 20, count: false },
+    }]);
     assert.ok(a.calls[0].signal instanceof AbortSignal);
-    assert.equal(a.calls[0].signal, a.calls[1].signal);
 
     for (const action of [`useCreate${name}`, `useEdit${name}`, `useSet${name}State`, `useDelete${name}`]) {
       a.client.setQueryData(queryKey, [exact]);

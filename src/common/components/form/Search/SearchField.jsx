@@ -89,16 +89,19 @@ const SearchField = forwardRef(
     const handleKeyDown = (e) => {
       if (e.key !== 'Backspace' || value == null) return;
       if (isRemote && remoteSearch.input !== null) return;
-      if (isRemote) e.preventDefault();
+      if (isRemote) {
+        e.preventDefault();
+        onQueryChange?.('');
+      }
       onSelect(null);
     };
 
     const handleChange = (_, { value: inputValue }) => {
       if (isRemote) {
         remoteSearch.onInputChange(inputValue);
-        return;
+      } else {
+        setQuery(inputValue);
       }
-      setQuery(inputValue);
       onQueryChange?.(inputValue);
     };
 
@@ -116,20 +119,19 @@ const SearchField = forwardRef(
 
       onSelect(selectedOption);
       onAfterChange?.(selectedOption);
-      if (isRemote) {
-        clearInput();
-      } else {
-        onQueryChange?.(getDisplayValue(selectedOption));
-      }
+      if (isRemote) clearInput();
+      onQueryChange?.(getDisplayValue(selectedOption));
 
       if (clearAfterSelect) {
-        if (!isRemote) clearInput();
+        if (isRemote) onQueryChange?.('');
+        else clearInput();
         onSelect(null);
       }
     };
 
     const handleClear = () => {
       clearInput();
+      if (isRemote) onQueryChange?.('');
       onSelect(null);
     };
 

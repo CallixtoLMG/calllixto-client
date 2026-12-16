@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { QueryClient } = require("@tanstack/react-query");
 
 const root = path.join(__dirname, "..", "..");
 const read = (...segments) => fs.readFileSync(path.join(root, ...segments), "utf8");
@@ -43,6 +44,108 @@ const {
 } = context.module.exports;
 
 const toLocalArray = (value) => Array.from(value);
+
+const deliveryStockControlSource = read("src", "components", "budgets", "BudgetDeliveries", "useDeliveryStockControl.js")
+  .replace(/^import .+;\r?\n/gm, "")
+  .replace("export const ", "const ");
+
+const setupDeliveryStockControl = (requestProduct) => {
+  let accountId = "account-a";
+  let options;
+  let queryResults = [];
+  const useDeliveryStockControl = vm.runInNewContext(`${deliveryStockControlSource}\nuseDeliveryStockControl;`, {
+    requestProduct,
+    getSelectedAccountId: () => accountId,
+    getStockControlDisabledProductIds,
+    useMemo: (fn) => fn(),
+    useQueries: (value) => {
+      options = value;
+      return value.combine(queryResults);
+    },
+  });
+  return {
+    render: useDeliveryStockControl,
+    getQueries: () => Array.from(options.queries),
+    selectAccount: (value) => { accountId = value; },
+    setQueryResults: (value) => { queryResults = value; },
+  };
+};
+
+test("delivery lookups deduplicate rows and requests and cache for 60 seconds per account and product", async (t) => {
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, refetchOnMount: false } } });
+  t.after(() => client.clear());
+  const calls = [];
+  const stockControl = setupDeliveryStockControl(async (id) => {
+    calls.push(id);
+    return { statusOk: true, product: { id, stockControl: false } };
+  });
+  const rows = [{ id: "P1" }, { id: "P1" }, { id: "P2" }, {}];
+  stockControl.render(rows);
+  const [first, second] = stockControl.getQueries();
+  assert.deepEqual(Array.from(first.queryKey), ["deliveryStockControl", "account-a", "P1"]);
+  assert.deepEqual(Array.from(second.queryKey), ["deliveryStockControl", "account-a", "P2"]);
+  assert.equal(stockControl.getQueries().length, 2);
+  assert.equal(first.staleTime, 60_000);
+  assert.equal(first.refetchOnMount, true);
+
+  await Promise.all([client.fetchQuery(first), client.fetchQuery(first), client.fetchQuery(second)]);
+  await client.fetchQuery(first);
+  assert.deepEqual(calls, ["P1", "P2"]);
+  client.setQueryData(first.queryKey, { id: "P1" }, { updatedAt: Date.now() - 60_001 });
+  await client.fetchQuery(first);
+  assert.deepEqual(calls, ["P1", "P2", "P1"]);
+
+  stockControl.selectAccount("account-b");
+  stockControl.render(rows);
+  const [otherAccount] = stockControl.getQueries();
+  assert.deepEqual(Array.from(otherAccount.queryKey), ["deliveryStockControl", "account-b", "P1"]);
+  await client.fetchQuery(otherAccount);
+  assert.deepEqual(calls, ["P1", "P2", "P1", "P1"]);
+});
+
+test("delivery lookups run at most four GETs at once and skip cancelled work", async () => {
+  const requests = new Map();
+  const stockControl = setupDeliveryStockControl((id) => new Promise((resolve) => {
+    requests.set(id, () => resolve({ statusOk: true, product: { id, stockControl: false } }));
+  }));
+  stockControl.render(Array.from({ length: 6 }, (_, index) => ({ id: `P${index}` })));
+  const controllers = Array.from({ length: 6 }, () => new AbortController());
+  const responses = stockControl.getQueries().map(({ queryFn }, index) =>
+    queryFn({ signal: controllers[index].signal }));
+  assert.deepEqual([...requests.keys()], ["P0", "P1", "P2", "P3"]);
+
+  controllers[4].abort();
+  const cancelled = assert.rejects(responses[4], { name: "AbortError" });
+  requests.get("P0")();
+  await cancelled;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([...requests.keys()], ["P0", "P1", "P2", "P3", "P5"]);
+  for (const finish of requests.values()) finish();
+  await Promise.allSettled(responses);
+});
+
+test("delivery indicators use only successful detail with explicit false", () => {
+  const stockControl = setupDeliveryStockControl();
+  stockControl.setQueryResults([
+    { isSuccess: true, data: { id: "P1", stockControl: false } },
+    { isSuccess: false, data: { id: "P2", stockControl: false } },
+    { isSuccess: true, data: { id: "P3", stockControl: true } },
+    { isSuccess: true, data: { id: "P4" } },
+    { isSuccess: false },
+  ]);
+  assert.deepEqual([...stockControl.render([])], ["P1"]);
+});
+
+test("delivery lookups reject logical errors and mismatched product details", async () => {
+  const stockControl = setupDeliveryStockControl(async (id) => id === "P1"
+    ? { statusOk: false, product: { id, stockControl: false } }
+    : { statusOk: true, product: { id: "OTHER", stockControl: false } });
+  stockControl.render([{ id: "P1" }, { id: "P2" }]);
+
+  for (const { queryFn } of stockControl.getQueries()) {
+    await assert.rejects(queryFn({ signal: new AbortController().signal }), /No se pudo cargar el producto/);
+  }
+});
 
 test("consume stock response helper accepts only successful backend responses", () => {
   const response = { statusOk: true, message: "Stock Consumed" };
@@ -190,8 +293,7 @@ test("BudgetDeliveries checks consume response before showing success toast", ()
   assert.match(source, /if\s*\(hasConsumeStockResponseError\(response\)\)\s*\{[\s\S]*toast\.error\(getConsumeStockErrorMessage\(response\)\)/);
   assert.match(source, /const warningMessage = getConsumeStockWarningMessage\(response\);/);
   assert.doesNotMatch(source, /setStockControlWarningRowIds|stockControlWarningRowIds|getStockControlWarningRowIds/);
-  assert.match(source, /useProductCatalog\(\)/);
-  assert.match(source, /new Set\(getStockControlDisabledProductIds\(currentProductsData\?\.products \?\? \[\]\)\)/);
+  assert.match(source, /useDeliveryStockControl\(products\)/);
   assert.match(source, /stockControlDisabledProductIds,/);
   assert.match(source, /if\s*\(warningMessage\)\s*\{[\s\S]*showWarningToast\(warningMessage\)/);
   assert.match(source, /if\s*\(warningMessage\)\s*\{[\s\S]*\}\s*else\s*\{[\s\S]*toast\.success/);

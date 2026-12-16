@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { toast } from "react-hot-toast";
 import { useQuery } from "@tanstack/react-query";
 import { fetchAllListPages, invalidateServerLists } from "./pagedLists";
+import { invalidateRemoteSearch } from "./remoteSearch";
 
 export const productCatalogKeys = {
   all: ["productCatalog"],
@@ -46,5 +47,8 @@ export const invalidateProductData = async (queryClient, { ids, supplierIds } = 
     await queryClient.cancelQueries({ queryKey });
     await queryClient.invalidateQueries({ queryKey, refetchType: "none" });
   }));
-  await invalidateServerLists(queryClient, ENTITIES.PRODUCTS);
+  await Promise.all([
+    invalidateServerLists(queryClient, ENTITIES.PRODUCTS),
+    invalidateRemoteSearch(queryClient, ENTITIES.PRODUCTS),
+  ]);
 };

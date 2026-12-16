@@ -73,10 +73,10 @@ test("Product creation searches on demand, aborts stale work and submits the ori
     });
     const requests = window.requests = [];
     window.resolveSearch = (term, matches, ok = true) => {
-      requests.filter(({ params, settled }) => !settled && (params.id === term || params.name === term))
+      requests.filter(({ params, settled }) => !settled && params.search === term)
         .forEach((request) => {
           request.settled = true;
-          request.resolve({ data: { statusOk: ok, [request.url]: matches[request.params.id ? "id" : "name"] ?? [] } });
+          request.resolve({ data: { statusOk: ok, [request.url]: matches } });
         });
     };
     const constants = {
@@ -177,7 +177,7 @@ test("Product creation searches on demand, aborts stale work and submits the ori
   const suggestions = (field) => field.locator(".results.visible");
   const numberOfRequests = () => page.evaluate(() => window.requests.length);
   const requestsFor = (term) => page.evaluate((term) => window.requests
-    .filter(({ params }) => params.id === term || params.name === term)
+    .filter(({ params }) => params.search === term)
     .map(({ url, params, signal }) => ({ url, params, aborted: signal.aborted })), term);
   const result = (id, name) => ({ id, name, state: "ACTIVE" });
   const respond = async (term, matches, ok) => {
@@ -203,42 +203,46 @@ test("Product creation searches on demand, aborts stale work and submits the ori
   assert.equal(await numberOfRequests(), 0);
   assert.match(await suggestions(supplier).textContent(), /Buscando/);
   await page.clock.runFor(1);
-  assert.equal((await requestsFor("VA")).length, 2);
-  await respond("VA", { id: [result("VA", "Suministro VA")] });
+  assert.deepEqual(await requestsFor("VA"), [{
+    url: "suppliers",
+    params: { state: "ACTIVE", search: "VA", pageNumber: 1, pageSize: 20, sort: undefined, order: undefined, count: false },
+    aborted: false,
+  }]);
+  await respond("VA", [result("VA", "Suministro VA")]);
   await choose(supplier, "Suministro VA");
   await page.clock.runFor(400);
-  assert.equal(await numberOfRequests(), 2);
+  assert.equal(await numberOfRequests(), 1);
   assert.equal(await prefix(), "VA ");
 
   await type(supplier, "ma");
   await page.clock.runFor(300);
-  assert.equal((await requestsFor("ma")).length, 2);
+  assert.equal((await requestsFor("ma")).length, 1);
   await type(supplier, "madera");
   assert.match(await suggestions(supplier).textContent(), /Buscando/);
   assert.ok((await requestsFor("ma")).every(({ aborted }) => aborted));
   await page.clock.runFor(300);
-  await respond("madera", { name: [result("MD", "Madera nueva")] });
-  await respond("ma", { name: [result("OL", "Respuesta anterior")] });
+  await respond("madera", [result("MD", "Madera nueva")]);
+  await respond("ma", [result("OL", "Respuesta anterior")]);
   assert.match(await suggestions(supplier).textContent(), /Madera nueva/);
   assert.doesNotMatch(await suggestions(supplier).textContent(), /Respuesta anterior/);
   assert.equal(await prefix(), "VA ");
 
   await type(supplier, "xy");
   await page.clock.runFor(300);
-  assert.equal((await requestsFor("xy")).length, 2);
+  assert.equal((await requestsFor("xy")).length, 1);
   await type(supplier, "");
   assert.ok((await requestsFor("xy")).every(({ aborted }) => aborted));
-  await respond("xy", { name: [result("XY", "Cancelado")] });
+  await respond("xy", [result("XY", "Cancelado")]);
   assert.match(await suggestions(supplier).textContent(), /Escribí al menos 2 caracteres/);
   assert.equal(await prefix(), "VA ");
 
   await type(supplier, "zz");
   await page.clock.runFor(300);
-  await respond("zz", {});
+  await respond("zz", []);
   assert.match(await suggestions(supplier).textContent(), /No se encontraron resultados/);
   await type(supplier, "error");
   await page.clock.runFor(300);
-  await respond("error", {}, false);
+  await respond("error", [], false);
   assert.match(await suggestions(supplier).textContent(), /No se pudo realizar la búsqueda/);
   assert.equal(await prefix(), "VA ");
   await supplier.locator(".close.icon").click();
@@ -246,18 +250,18 @@ test("Product creation searches on demand, aborts stale work and submits the ori
   await type(supplier, "VA");
   await page.clock.runFor(305);
   await choose(supplier, "Suministro VA");
-  assert.equal((await requestsFor("VA")).length, 2);
+  assert.equal((await requestsFor("VA")).length, 1);
 
   await supplier.locator("input").press("Backspace");
   assert.equal(await prefix(), " ");
   await type(supplier, "VA");
   await page.clock.runFor(305);
   await choose(supplier, "Suministro VA");
-  assert.equal((await requestsFor("VA")).length, 2);
+  assert.equal((await requestsFor("VA")).length, 1);
 
   await type(brand, "meta");
   await page.clock.runFor(300);
-  await respond("meta", { name: [result("MT", "Marca del Sur")] });
+  await respond("meta", [result("MT", "Marca del Sur")]);
   await choose(brand, "Marca del Sur");
   assert.equal(await prefix(), "VA MT");
   await page.getByTestId("product-id-field").fill("ab12");
@@ -271,6 +275,6 @@ test("Product creation searches on demand, aborts stale work and submits the ori
   await page.evaluate(() => window.renderAccount("account-b"));
   await type(supplier, "VA");
   await page.clock.runFor(300);
-  assert.equal((await requestsFor("VA")).length, 4);
+  assert.equal((await requestsFor("VA")).length, 2);
   assert.match(await suggestions(supplier).textContent(), /Buscando/);
 });

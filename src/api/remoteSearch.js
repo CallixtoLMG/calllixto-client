@@ -10,20 +10,20 @@ export const remoteSearchKeys = {
 };
 
 async function searchByIdOrName({ entity, url, term, filters, signal }) {
-  const options = { entity, url, pageNumber: 1, pageSize: REMOTE_SEARCH_LIMIT, count: false, signal };
-  const [byId, byName] = await Promise.all([
-    requestListPage({ ...options, filters: { ...filters, id: term } }),
-    requestListPage({ ...options, filters: { ...filters, name: term } }),
-  ]);
+  const { items } = await requestListPage({
+    entity, url, filters: { ...filters, search: term }, pageNumber: 1,
+    pageSize: REMOTE_SEARCH_LIMIT, count: false, signal,
+  });
 
-  const exactId = byId.items.find(({ id }) => String(id).toUpperCase() === term.toUpperCase());
-  const ordered = exactId ? [exactId, ...byName.items, ...byId.items] : [...byName.items, ...byId.items];
   const unique = new Map();
-  for (const item of ordered) {
+  for (const item of items) {
     if (!unique.has(item.id)) unique.set(item.id, item);
-    if (unique.size === REMOTE_SEARCH_LIMIT) break;
   }
-  return [...unique.values()];
+
+  const results = [...unique.values()];
+  const exactIndex = results.findIndex(({ id }) => String(id).toUpperCase() === term.toUpperCase());
+  if (exactIndex > 0) results.unshift(...results.splice(exactIndex, 1));
+  return results.slice(0, REMOTE_SEARCH_LIMIT);
 }
 
 export const createIdOrNameSearch = ({ entity, url, filters }) => ({

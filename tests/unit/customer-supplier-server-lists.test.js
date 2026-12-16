@@ -74,6 +74,7 @@ for (const config of [
       [`@/components/${config.entity}/${config.entity}.constants`]: entityConstants,
       "./axios": axios, "./common": common, "./pagedLists": { ...paged, usePagedList: (options) => options },
       "./remoteSearch": load("src/api/remoteSearch.js", { "./pagedLists": paged }),
+      "@/services/session": { getSelectedAccountId: () => "account-a" },
     });
     const state = { appliedFilters: config.filters, pageNumber: 1, pageSize: 20, sort: "id", order: "ASC", hydrated: true };
     const options = (value) => paged.serverListQueryOptions(client, api[`usePaged${collection}`](value));

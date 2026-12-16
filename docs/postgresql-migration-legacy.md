@@ -1,6 +1,6 @@
 # Legacy de la migración PostgreSQL
 
-Registro de la migración PostgreSQL. Etapa 1 de búsqueda remota completada en alta de Producto para Marca y Proveedor. El rango de fechas de Historial se trasladó a `/ventas`. PR7 de Usuarios y Cajas sigue pendiente de backend. Las secciones PR4–PR7 conservan evidencia histórica de sus cierres.
+Registro de la migración PostgreSQL. Búsqueda remota activa para Marca y Proveedor en alta de Producto y para Cliente en Ventas y Configuración. El rango de fechas de Historial se trasladó a `/ventas`. PR7 de Usuarios y Cajas sigue pendiente de backend. Las secciones PR4–PR7 conservan evidencia histórica de sus cierres.
 
 - Con consumidores runtime: conservar y actualizar consumidores, motivo y PR prevista.
 - Al retirar el último consumidor: buscar globalmente, eliminar código/imports/tests/comentarios huérfanos y marcar **ELIMINADO** en la misma PR.
@@ -10,10 +10,10 @@ Registro de la migración PostgreSQL. Etapa 1 de búsqueda remota completada en 
 
 | Legacy | Consumidores actuales | Motivo de conservación | PR prevista | Estado |
 |---|---|---|---|---|
-| `src/api/customers.js` — `useListCustomers`: catálogo legacy de Clientes. | 0: crear presupuesto, borrador y Configuración/Presupuestos usan `useCustomerCatalog`. | Eliminados hook, dependencia `listItems`/cursor y escrituras Dexie de Clientes. El nuevo catálogo completo numérico es transitorio, registrado debajo. | PR5 — retirado. | ELIMINADO |
+| `src/api/customers.js` — `useListCustomers`: catálogo legacy de Clientes. | 0. | Hook, cursor y escrituras Dexie retirados en PR5. Catálogo numérico sucesor retirado en Etapa 2. | PR5 y Etapa 2. | ELIMINADO |
 | `src/api/suppliers.js` — carga legacy `listItems`/Dexie de `useListSuppliers`. | 0. | Cursor y cache local retirados en PR4. Catálogo numérico sucesor retirado en Etapa 1. | PR4 y Etapa 1. | ELIMINADO |
 | `src/api/brands.js` — carga legacy `listItems`/Dexie de `useListBrands`. | 0. | Cursor y cache local retirados en PR4. Catálogo numérico sucesor retirado en Etapa 1. | PR4 y Etapa 1. | ELIMINADO |
-| `src/api/products.js` — `useListProducts` y sus keys/carga de listado local. | 0. Crear/borrador de Ventas, `BudgetDeliveries` e importaciones pasan a `useProductCatalog`; listado usa `usePagedProducts`. | Retirados hook, keys `LIST_PRODUCTS_QUERY_KEY` / `LIST_PRODUCTS_BY_SUPPLIER_QUERY_KEY`, parámetro de invalidación batch sin consumidores e imports asociados. `LIST_ATTRIBUTES` de Productos se conserva: `BudgetForm` deriva de ella los atributos del producto que guarda el presupuesto, excluyendo `stockControl`. | PR4 — retirado sólo listado legacy; contrato compartido de atributos conservado. | ELIMINADO |
+| `src/api/products.js` — `useListProducts` y sus keys/carga de listado local. | 0. El listado usa `usePagedProducts`. | Retirados hook, keys `LIST_PRODUCTS_QUERY_KEY` / `LIST_PRODUCTS_BY_SUPPLIER_QUERY_KEY`, parámetro de invalidación batch sin consumidores e imports asociados. `LIST_ATTRIBUTES` de Productos se conserva: `BudgetForm` deriva de ella los atributos del producto que guarda el presupuesto, excluyendo `stockControl`. | PR4 — retirado sólo listado legacy; contrato compartido de atributos conservado. | ELIMINADO |
 | `src/api/products.js` — `useHasProductsByBrandId`: asociación descargando catálogo global. | 0. Detalle Marca usa exclusivamente `hasProducts` booleano backend. | Eliminado hook y loading dependiente del catálogo; flag ausente/inválido bloquea eliminación, sin fallback. | PR4 — retirado. | ELIMINADO |
 | `src/api/products.js` — `useProductsBySupplierId`: catálogo global y filtro por prefijo. | 0. Detalle Proveedor usa `hasProducts`; herramientas cargan `/products?supplierId=...` bajo demanda. | Retirados hook, filtro local y refetch al montar. No existe hook `useHasProductsBySupplierId` ni botón manual de precarga en esta base. | PR4 — retirado. | ELIMINADO |
 | `src/api/users.js` — `useListUsers`: listado legacy de Usuarios. | Sólo `/usuarios`; consumidor Historial eliminado. `/ventas` mantiene input temporal y no consulta este hook. | GET /users ignora paginación numérica, filtros y sorts probados. Conservar flujo legacy; no compensar localmente. | PR7 — BLOQUEADA POR BACKEND. | PENDIENTE |
@@ -23,7 +23,7 @@ Registro de la migración PostgreSQL. Etapa 1 de búsqueda remota completada en 
 | `src/api/common.js` — `activeVersion`, `LAST_UPDATED_AT`, `hardReset`, `startDate`/`updatedAt` de sincronización. | `listItems` de Usuarios y Cajas. | Determinan actualización incremental y reinicio de cache de consumidores legacy. Las pantallas remotas no los usan como fuente visual. | Retirada de sincronización Dexie tras últimos catálogos/listados. | PENDIENTE |
 | `src/db.js` — tablas Dexie restantes y helpers. | Usuarios, Cajas y `lastUpdatedAt` de sincronización/restauración. | Budgets retirado por versión 5; CRUD Budgets omite escrituras. Customers/Expenses ya retirados por versiones 3/4. Mantener helpers por Users/Cash. | Últimos consumidores locales, PR7 bloqueada por backend. | PENDIENTE |
 | `src/common/utils/index.js` — `getDefaultListParams`: proyección `attributes`. | APIs `users`, `cashBalances`. | Conserva dos consumidores. Proyecciones legacy de Budgets/Customers retiradas en PR5 y Expenses en PR6. | Migración de entidades restantes. | PENDIENTE |
-| `src/components/customers/customers.constants.js` — `LIST_CUSTOMERS_QUERY_KEY` y `LIST_ATTRIBUTES`. | 0. Catálogo nuevo usa `CUSTOMER_CATALOG_QUERY_KEY`; mutaciones ya no proyectan/escriben Dexie. | Eliminados exports/imports antiguos tras búsqueda global. Contrato de atributos de Productos usado por `BudgetForm` se conserva. | PR5 — retirado. | ELIMINADO |
+| `src/components/customers/customers.constants.js` — keys de catálogo y `LIST_ATTRIBUTES`. | 0. | Retiradas `LIST_CUSTOMERS_QUERY_KEY` y `LIST_ATTRIBUTES` en PR5, y `CUSTOMER_CATALOG_QUERY_KEY` en Etapa 2. | PR5 y Etapa 2. | ELIMINADO |
 | `src/hooks/useFilters.js` — formulario y filtros locales. | `ProductStock`, `UserPage`, `CashBalancesPage`, `CashBalanceMovements`. | Consumidor BudgetsPage/Historial eliminado; Ventas/Gastos usan `useServerListFilters`. | Entidades restantes; conservar tablas embebidas legítimas. | PENDIENTE |
 | `src/hooks/useFilterParams.js` — preferencias locales. | `useFilters`. | Consumidor directo Historial eliminado; sigue activo para consumidores locales restantes. | Entidades restantes. | PENDIENTE |
 | Restauración IndexedDB desde la UI de Usuarios y Cajas. | 0. | Retirados menú rápida/completa, confirmación, mappings y `useRestoreEntity`. La sincronización interna de `listItems` continúa. | Limpieza UI post migración. | ELIMINADO |
@@ -45,10 +45,10 @@ Registro de la migración PostgreSQL. Etapa 1 de búsqueda remota completada en 
 | Historial de Ventas: ruta, navegación, ayuda y keys exclusivas. | 0. | Pantalla, `BudgetsHistoryFilters`, `useListBudgetsHistory`, query key, localStorage keys y entity/path/PAGES retirados. Única referencia runtime a URL antigua: redirect en next.config.js a `/ventas`, siguiendo patrón existente. | Eliminación de Historial. | ELIMINADO |
 | Budgets History: cursor `entityList`/`LastEvaluatedKey`, tabla/escrituras Dexie y restore específico. | 0. | Hook eliminado; migración Dexie v5 retira budgets; mutaciones usan skipStorageUpdate. Helpers globales conservados por Users/Cash. | Eliminación de Historial. | ELIMINADO |
 | Fechas de Historial y Setting `budget.historyDateRanges`. | `/ventas`; Configuración → Ventas. | Trasladados Desde/Hasta y presets existentes. Key backend conservada por contrato, con consumidor y textos de Ventas; no es runtime de Historial. | Eliminación de Historial. | TRASLADADO |
-| `useCustomerCatalog` — colección completa TRANSITORIA. | Crear presupuesto, editar borrador, Configuración → Presupuestos → cliente por defecto. | Catálogo numérico completo, publicación atómica y cache React Query; requerido para conservar selectores actuales sin cursor. No usa Dexie. Solución actual aceptada y transitoria. | Patrón común de búsquedas/selectores remotos después de las 7 PR; parámetros aún por definir. | PENDIENTE |
-| `useProductCatalog` — colección completa TRANSITORIA. | Ventas crear/borrador, entregas e importaciones identificadas en evidencia PR4. | Catálogo completo actual conservado; solución transitoria, no patrón final para selectores de colecciones grandes. | Búsqueda/selector remoto de Productos dentro del patrón común posterior a las 7 PR; revisar consumidores antes de retirar el catálogo. | PENDIENTE |
+| `useCustomerCatalog` — catálogo numérico completo de Clientes. | 0. Alta de Venta, borrador y cliente por defecto usan sugerencias remotas. | Retirados hook, opciones, key e invalidación propia de catálogo. | Etapa 2 de búsqueda remota. | ELIMINADO |
+| `useProductCatalog` — colección completa TRANSITORIA. | Clonado de Ventas y `BatchImportProducts`. | Comparación del clonado, validación y versiones previas en importación. Entregas ya consulta detalle por ID único. | Mantener los recorridos actuales hasta confirmar consulta por múltiples IDs exactos. | PENDIENTE |
 | Catálogos completos de Marcas/Proveedores en Productos. | 0. Alta de Producto usa sugerencias remotas. | Retirados `useListBrands`, `useListSuppliers`, sus keys y refetch de montaje. | Etapa 1 de búsqueda remota. | ELIMINADO |
-| Catálogo de vendedores de Ventas. | `/ventas`: input temporal de nombre completo para `createdBy`; sólo `/usuarios` conserva `useListUsers`. | Consumidor Historial eliminado. Catálogo remoto pendiente de paginación real Users, política ACTIVE/INACTIVE y filtros/identidad; no inventar catálogo con respuesta completa accidental. | Backend + patrón global posterior de búsquedas/selectores. | PENDIENTE |
+| Filtro de vendedores de Ventas. | `ServerBudgetsPage`: campo de texto `createdBy` aplicado a `GET /budgets` al buscar. | El listado ya filtra en servidor y el campo no carga usuarios. | Un selector futuro requiere contrato de búsqueda paginada de Usuarios, identidad y tratamiento de vendedores históricos. | SIN MIGRACIÓN ACTUAL |
 | Excel remoto de Clientes, Proveedores, Marcas, Productos y Gastos. | Listados principales. | `fetchAllListPages` usa filtros y orden aplicados, pide `count` en página 1 y valida cantidad final e IDs repetidos. Gastos usa lotes de 20 y recupera las columnas históricas. | Exports principales remotos completos. | RESUELTO |
 | Excel de Ventas con snapshots históricos. | Ventas tiene la acción deshabilitada. Export de Historial retirado. | `GET /budgets` carece de garantía sobre los snapshots de `products` que requiere el Excel histórico. | Contrato backend con snapshots y filtros aplicados. | PENDIENTE |
 | Excel de Usuarios y Cajas. | Exportan la colección local filtrada antes de paginar. | PR7 sigue bloqueada por el contrato de paginación y filtros remotos. | Migración backend de ambos listados. | PENDIENTE |
@@ -61,10 +61,27 @@ Registro de la migración PostgreSQL. Etapa 1 de búsqueda remota completada en 
 
 ## Etapa 1 — búsqueda remota en alta de Producto
 
-- Marca y Proveedor consultan por ID y por nombre en dos GET paralelas con `state=ACTIVE`, `pageNumber=1`, `pageSize=20` y `count=false`. Resultados únicos por ID, prioridad al ID exacto y tope combinado de 20.
-- `useRemoteSearch` aplica mínimo configurable de 2 caracteres y debounce de 300 ms. React Query conserva resultados frescos 60 s por cuenta, entidad, término y filtros. Envía `AbortSignal` a ambas GET. Cambiar o limpiar el término retira resultados obsoletos. CRUD y cambio de estado invalidan las sugerencias de la entidad.
+- Marca y Proveedor empezaron con dos GET paralelas por ID y nombre. El contrato vigente usa `search` en una GET por término.
+- `useRemoteSearch` aplica mínimo configurable de 2 caracteres y debounce de 300 ms. React Query conserva resultados frescos 60 s por cuenta, entidad, término y filtros. Envía `AbortSignal` a la GET. Cambiar o limpiar el término retira resultados obsoletos. CRUD y cambio de estado invalidan las sugerencias de la entidad.
 - Se retiraron los catálogos completos de alta de Producto y sus refetch de montaje. El selector conserva el objeto elegido y los prefijos de ID. Detalle/edición mantiene las asociaciones fijas.
-- Pendientes: Cliente en Ventas/Settings, búsqueda de Productos en Ventas y selector de Vendedores. Se mantienen catálogos productivos para comparación de clonado, Entregas, importación y operaciones masivas por proveedor, además de recorridos para Excel.
+- Se mantienen catálogos de Productos para comparación de clonado, Entregas, importación y operaciones masivas por proveedor, además de recorridos para Excel.
+
+## Etapa 2 — búsqueda remota de Clientes
+
+- Alta de Venta, borrador y Configuración → Ventas reutilizan el selector remoto. Cero GET de sugerencias al montar, enfocar o seleccionar.
+- Venta conserva la selección fuera de las sugerencias. Si faltan nombre, estado o contactos, consulta `GET /customers/:id` con caché por cuenta e ID. Un detalle sólo completa la selección del mismo ID. El alta rápida selecciona la respuesta del servidor con los contactos que ya ingresó el usuario.
+- Configuración mantiene `{ id, state, key, value, text }` para nuevas selecciones y acepta valores guardados. Una etiqueta disponible se muestra al montar. Un valor con sólo ID se resuelve por detalle.
+- Quedan pendientes búsqueda de Productos en Ventas y selector de Vendedores. Se conservan paginación y Excel de Clientes.
+
+### Contrato OR en staging
+
+- `search` busca por ID o nombre en `/brands`, `/suppliers`, `/customers` y `/products`. Enviar `id` y `name` juntos aplica ambos filtros.
+- Marca, Proveedor y Cliente usan una GET con `search`, `state=ACTIVE`, `pageNumber=1`, `pageSize=20` y `count=false`. El cliente deduplica y adelanta el ID exacto si está en esa página.
+
+## Etapa 3 — búsqueda remota de Productos en Ventas
+
+- **Pendiente backend.** Confirmar el contrato de `state` combinado con `search` en `GET /products`, incluidos los estados elegibles y su aplicación antes de paginar. Hasta confirmarlo, el buscador de `BudgetForm` mantiene el filtro local de `INACTIVE` y `DELETED` y conserva los productos `OOS` como seleccionables. La primera página puede mostrar menos de 20 sugerencias tras el filtro local.
+- **Pendiente backend.** Confirmar consulta de Productos por múltiples IDs exactos para clonado, importación y entregas. Acordar límites, campos devueltos y cómo distinguir IDs inexistentes de fallos parciales. Hasta confirmarlo, mantener catálogo completo en clonado e importación y GET individuales por ID único en entregas.
 
 ## Evidencia histórica de revisión en PR4 (previa a PR5)
 

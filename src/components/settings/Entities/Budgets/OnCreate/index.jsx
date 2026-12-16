@@ -1,7 +1,14 @@
+import { activeCustomerSearch, useGetCustomer } from "@/api/customers";
 import { Box, FlexColumn } from "@/common/components/custom";
-import { GroupedButtonsControlled, NumberControlled, SearchControlled } from "@/common/components/form";
+import { GroupedButtonsControlled, NumberControlled, RemoteSearchControlled } from "@/common/components/form";
 import { COLORS, CONTENT_SIZES, ICONS } from "@/common/constants";
 import { BUDGET_STATES, PICK_UP_IN_STORE } from "@/components/budgets/budgets.constants";
+import {
+  getCustomerSelectionId,
+  getCustomerSelectionLabel,
+  getCustomerSelectionName,
+  toDefaultCustomerOption,
+} from "@/components/customers/customerSelection";
 import SettingsAccordionTitle from "@/components/settings/Common/SettingsAccordionTitle";
 import SettingsFieldLabel from "@/components/settings/Common/SettingsFieldLabel";
 import { AnimatedContent, AnimatedInner } from "@/components/settings/Common/styles";
@@ -10,7 +17,7 @@ import { useState } from "react";
 import { useFormContext } from "react-hook-form";
 import { Accordion } from "semantic-ui-react";
 
-const OnCreate = ({ customerOptions, isLoading }) => {
+const OnCreate = () => {
 
   const [isAccordionOpen, setIsAccordionOpen] = useState(false);
   const [isAccordionExpanded, setIsAccordionExpanded] = useState(false);
@@ -26,6 +33,8 @@ const OnCreate = ({ customerOptions, isLoading }) => {
   };
   const { watch } = useFormContext();
   const [defaultsCreate, defaultsCreateCustomer] = watch(['defaultsCreate', "defaultsCreate.customer"]);
+  const detailId = getCustomerSelectionName(defaultsCreateCustomer) ? undefined : getCustomerSelectionId(defaultsCreateCustomer);
+  const { data: customerDetail } = useGetCustomer(detailId);
 
   return (
     <Box $marginBottom="5px">
@@ -69,7 +78,7 @@ const OnCreate = ({ customerOptions, isLoading }) => {
                     { text: 'Enviar a dirección', icon: ICONS.TRUCK, value: false },
                   ]}
                 />
-                <SearchControlled
+                <RemoteSearchControlled
                   name="defaultsCreate.customer"
                   width="300px"
                   label={
@@ -77,19 +86,16 @@ const OnCreate = ({ customerOptions, isLoading }) => {
                       Cliente por defecto
                     </SettingsFieldLabel>
                   }
-                  disabled={isLoading}
+                  search={activeCustomerSearch}
                   clearable
                   placeholder="A0001"
-                  elements={customerOptions}
-                  searchFields={['text', 'value']}
-                  getResultProps={(option) => ({
-                    key: option.key,
-                    title: option.text,
-                    description: option.value,
-                    value: option
+                  getResultProps={(customer) => ({
+                    key: customer.id,
+                    title: customer.name,
+                    description: customer.id,
+                    value: toDefaultCustomerOption(customer),
                   })}
-                  persistSelection={true}
-                  getDisplayValue={(value) => value.text ?? ''}
+                  getDisplayValue={(value) => getCustomerSelectionLabel(value, customerDetail)}
                 />
                 <NumberControlled
                   name="defaultsCreate.expirationOffsetDays"

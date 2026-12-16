@@ -1,5 +1,5 @@
 import { ACTIVE, ENTITIES, INACTIVE, IN_MS, RECOVER, SET_STATE } from "@/common/constants";
-import { GET_PRODUCT_QUERY_KEY, MAIN_KEY } from "@/components/products/products.constants";
+import { GET_PRODUCT_QUERY_KEY, MAIN_KEY, PRODUCT_STATES } from "@/components/products/products.constants";
 import {
   BATCH,
   EDIT_BATCH,
@@ -11,6 +11,7 @@ import { chunk } from "lodash";
 import { getInstance } from "./axios";
 import { fetchAllListPages, usePagedList } from "./pagedLists";
 import { invalidateProductData } from "./productCatalogs";
+import { createIdOrNameSearch } from "./remoteSearch";
 import { useBatchDeleteItem, useCreateItem, useDeleteItem, useEditItem, usePostUpdateItem } from "./common";
 
 export const usePagedProducts = (state) => usePagedList({ ...state, entity: ENTITIES.PRODUCTS, url: PATHS.PRODUCTS });
@@ -19,15 +20,47 @@ export const fetchProductsForExport = ({ appliedFilters, sort, order }) => fetch
   entity: ENTITIES.PRODUCTS, url: PATHS.PRODUCTS, filters: appliedFilters, sort, order,
 });
 
+export const canSelectBudgetProduct = ({ state }) =>
+  state !== PRODUCT_STATES.INACTIVE.id && state !== PRODUCT_STATES.DELETED.id;
+
+const productSearch = createIdOrNameSearch({ entity: ENTITIES.PRODUCTS, url: PATHS.PRODUCTS });
+
+export const budgetProductSearch = {
+  ...productSearch,
+  search: async (options) => (await productSearch.search(options))
+    .filter((product) => product.id && canSelectBudgetProduct(product)),
+};
+
+export const requestProduct = async (id, signal) => {
+  const { data } = await getInstance().get(`${PATHS.PRODUCTS}/${encodeURIComponent(id)}`, { signal });
+  return data;
+};
+
+const getProduct = async (id, signal) => (await requestProduct(id, signal))?.product ?? null;
+
+const hasBudgetProductFields = ({ name, state, price, fractionConfig }) =>
+  Boolean(name && state && price != null && price !== "" && Number.isFinite(Number(price)) &&
+    (!fractionConfig?.active || fractionConfig.unit));
+
+export const resolveBudgetProduct = async (product, signal) => {
+  if (!canSelectBudgetProduct(product)) throw new Error("El producto ya no está disponible.");
+
+  const { editablePrice, fractionConfig, stockControl, stock } = product;
+  if (hasBudgetProductFields(product) && editablePrice !== undefined && fractionConfig !== undefined &&
+    (stockControl !== true || stock != null)) {
+    return product;
+  }
+
+  const detail = await getProduct(product.id, signal);
+  const resolved = { ...product, ...detail };
+  if (detail?.id !== product.id || !hasBudgetProductFields(resolved)) {
+    throw new Error("No se pudieron cargar los datos del producto.");
+  }
+  if (!canSelectBudgetProduct(resolved)) throw new Error("El producto ya no está disponible.");
+  return resolved;
+};
+
 export function useGetProduct(id) {
-  const getProduct = async (id) => {
-    try {
-      const { data } = await getInstance().get(`${PATHS.PRODUCTS}/${id}`);
-      return data?.product ?? null;
-    } catch (error) {
-      throw error;
-    }
-  };
 
   const query = useQuery({
     queryKey: [GET_PRODUCT_QUERY_KEY, id],
