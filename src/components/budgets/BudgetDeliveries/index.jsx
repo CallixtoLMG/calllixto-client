@@ -1,4 +1,3 @@
-import { useProductCatalog } from "@/api/productCatalogs";
 import { useConsumeStock } from "@/api/stock";
 import { IconedButton } from "@/common/components/buttons";
 import { Box, FieldsContainer, Flex, OverflowWrapper } from "@/common/components/custom";
@@ -17,7 +16,8 @@ import { Header } from "../../products/ProductStock/styles";
 import { ADJUST_DELIVERY, DELIVERY, buildBudgetDeliveriesColumns, getDeliveryStats, hasInvalidStockQuantities } from "../budgets.constants";
 import { isBudgetCancelled } from "../budgets.utils";
 import { useBudgetActionButtonMode } from "../useBudgetActionButtonMode";
-import { getConsumeStockErrorMessage, getConsumeStockWarningMessage, getStockControlDisabledProductIds, hasConsumeStockResponseError } from "./utils";
+import { getConsumeStockErrorMessage, getConsumeStockWarningMessage, hasConsumeStockResponseError } from "./utils";
+import { useDeliveryStockControl } from "./useDeliveryStockControl";
 
 const DeliveryNoteActions = styled(FieldsContainer)`
   @media (min-width: 501px) and (max-width: 767px) {
@@ -66,7 +66,6 @@ const BudgetDeliveries = ({ budgetId, onSuccess, state, canPrint, onPrint }) => 
   const [deliveryNote, setDeliveryNote] = useState("");
   const [mode, setMode] = useState(null);
   const { isMobile, showText } = useBudgetActionButtonMode();
-  const { data: currentProductsData } = useProductCatalog();
 
   const watchedProducts = useWatch({ control, name: "products" });
 
@@ -75,10 +74,7 @@ const BudgetDeliveries = ({ budgetId, onSuccess, state, canPrint, onPrint }) => 
     [watchedProducts]
   );
 
-  const stockControlDisabledProductIds = useMemo(
-    () => new Set(getStockControlDisabledProductIds(currentProductsData?.products ?? [])),
-    [currentProductsData?.products]
-  );
+  const stockControlDisabledProductIds = useDeliveryStockControl(products);
 
   const operableProducts = useMemo(() => {
     if (!products?.length) return [];

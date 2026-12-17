@@ -1,3 +1,5 @@
+import { activeCustomerSearch, useGetCustomer } from "@/api/customers";
+import { budgetProductSearch, resolveBudgetProduct } from "@/api/products";
 import { IconedButton, SubmitAndRestore } from "@/common/components/buttons";
 import { Button, FieldsContainer, Flex, Form, FormField, Input, Label, OverflowWrapper } from "@/common/components/custom";
 import {
@@ -6,7 +8,7 @@ import {
   PercentControlled,
   PriceControlled,
   PriceLabel,
-  SearchControlled,
+  RemoteSearchControlled,
   TextAreaControlled,
   TextControlled,
   TextField
@@ -20,13 +22,20 @@ import { getDateWithOffset, getFormatedDate } from "@/common/utils/dates";
 import { BUDGET_STATES, PICK_UP_IN_STORE } from "@/components/budgets/budgets.constants";
 import { isBudgetConfirmed, isBudgetDraft } from '@/components/budgets/budgets.utils';
 import { getBudgetProductChanges } from "@/components/budgets/productUpdates.utils";
+import {
+  getCustomerSelectionId,
+  getCustomerSelectionLabel,
+  hasBudgetCustomerFields,
+  resolveBudgetCustomer,
+} from "@/components/customers/customerSelection";
 import { Loader } from "@/components/layout";
-import { LIST_ATTRIBUTES, PRODUCT_STATES, getProductSearchDescription, getProductSearchTitle } from "@/components/products/products.constants";
+import { LIST_ATTRIBUTES, getProductSearchDescription, getProductSearchTitle } from "@/components/products/products.constants";
 import { getBrandId, getPrice, getProductId, getSupplierId, getTotal, isProductOOS, normalizeBudgetProductFractionConfig } from "@/components/products/products.utils";
 import { useKeyboardShortcuts } from "@/hooks";
 import { pick } from "lodash";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useFieldArray, useFormContext } from "react-hook-form";
+import { toast } from "react-hot-toast";
 import { ButtonGroup, Popup } from "semantic-ui-react";
 import { v4 as uuid } from 'uuid';
 import { CUSTOMER_STATES, getCustomerSearchDescription, getCustomerSearchTitle } from "../../customers/customers.constants";
@@ -39,8 +48,7 @@ const BUDGET_PRODUCT_ATTRIBUTES = LIST_ATTRIBUTES.filter(attribute => attribute 
 
 const BudgetForm = ({
   onSubmit,
-  products,
-  customers = [],
+  cloneCatalogProducts,
   budget,
   isLoading,
   isCloning,
@@ -68,10 +76,16 @@ const BudgetForm = ({
     control,
     name: "products"
   });
-  const [watchGlobalDiscount, watchAdditionalCharge, watchCustomer, watchState, watchPickUp, watchProducts] = watch(['globalDiscount', 'additionalCharge', 'customer', 'state', 'pickUpInStore', 'products']);
+  const [watchGlobalDiscount, watchAdditionalCharge, customerSelection, watchState, watchPickUp, watchProducts] = watch(['globalDiscount', 'additionalCharge', 'customer', 'state', 'pickUpInStore', 'products']);
+  const detailId = hasBudgetCustomerFields(customerSelection) ? undefined : getCustomerSelectionId(customerSelection);
+  const { data: customerDetail, isError: customerDetailError } = useGetCustomer(detailId);
+  const resolveCustomer = (value) => resolveBudgetCustomer(value, customerDetail);
+  const watchCustomer = resolveCustomer(customerSelection);
   const hasShownModal = useRef(false);
-  const productSearchRef = useRef(null);
+  const productSelectionRequest = useRef(null);
   const initialClonedProductsRef = useRef(null);
+  const [productSearchKey, setProductSearchKey] = useState(0);
+  const [isSelectingProduct, setIsSelectingProduct] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [outdatedProducts, setOutdatedProducts] = useState([]);
   const [removedProducts, setRemovedProducts] = useState([]);
@@ -84,11 +98,26 @@ const BudgetForm = ({
   const isConfirmed = watchState === BUDGET_STATES.CONFIRMED.id;
   const canSubmit = budget?.state === BUDGET_STATES.DRAFT.id || isDirty;
 
+  useEffect(() => () => productSelectionRequest.current?.abort(), []);
+
+  const resetProductSearch = useCallback(() => {
+    productSelectionRequest.current?.abort();
+    productSelectionRequest.current = null;
+    setIsSelectingProduct(false);
+    setProductSearchKey((key) => key + 1);
+  }, []);
+
+  useEffect(() => {
+    if (errors.customer?.type === "customerDetails" && (customerDetail || customerDetailError)) {
+      trigger("customer");
+    }
+  }, [errors.customer?.type, customerDetail, customerDetailError, trigger]);
+
   useEffect(() => {
 
     if (!isCloning) return;
     if (!Array.isArray(budget?.products)) return;
-    if (!Array.isArray(products)) return;
+    if (!Array.isArray(cloneCatalogProducts)) return;
     if (productUpdatesResolved) return;
     if (!initialClonedProductsRef.current) {
       initialClonedProductsRef.current = budget.products;
@@ -97,13 +126,13 @@ const BudgetForm = ({
 
     const budgetProducts = budget.products;
 
-    const existingIds = new Set(products.map(product => product.id));
+    const existingIds = new Set(cloneCatalogProducts.map(product => product.id));
 
     const removed = budgetProducts.filter(
       budgetProduct => !existingIds.has(budgetProduct.id)
     );
 
-    const outdated = products.filter(product => {
+    const outdated = cloneCatalogProducts.filter(product => {
       const original = budgetProducts.find(budgetProducts => budgetProducts.id === product.id);
       if (!original) return false;
 
@@ -116,7 +145,7 @@ const BudgetForm = ({
       setShouldShowModal(true);
       hasShownModal.current = true;
     }
-  }, [isCloning, budget?.products, products, productUpdatesResolved, hasShownModal]);
+  }, [isCloning, budget?.products, cloneCatalogProducts, productUpdatesResolved, hasShownModal]);
 
   const handleConfirmUpdate = () => {
     const currentProducts = Array.isArray(watchProducts) ? watchProducts : [];
@@ -166,6 +195,7 @@ const BudgetForm = ({
 
   const handleCancelUpdate = () => {
     if (!initialClonedProductsRef.current) return;
+    resetProductSearch();
 
     replaceProducts(initialClonedProductsRef.current);
     setValue("products", initialClonedProductsRef.current, {
@@ -182,7 +212,7 @@ const BudgetForm = ({
   };
 
   const handleCreate = async (data, state) => {
-    const { customer } = data;
+    const customer = resolveCustomer(data.customer);
 
     const payload = removeNullish({
       ...data,
@@ -209,14 +239,44 @@ const BudgetForm = ({
   }, [watchState]);
 
   const handleReset = useCallback(() => {
+    resetProductSearch();
     reset();
 
     setValue("expirationOffsetDays", "", { shouldDirty: false });
 
-    if (productSearchRef.current) {
-      productSearchRef.current.clear();
+  }, [reset, resetProductSearch, setValue]);
+
+  const handleProductSelect = async (selection) => {
+    if (productSelectionRequest.current) return;
+
+    const request = new AbortController();
+    productSelectionRequest.current = request;
+    setIsSelectingProduct(true);
+    try {
+      const product = await resolveBudgetProduct(selection, request.signal);
+      if (request.signal.aborted) return;
+
+      appendProduct({
+        ...product,
+        quantity: isProductOOS(product.state) ? 0 : 1,
+        discount: 0,
+        rowId: uuid(),
+        delivered: 0,
+        key: uuid(),
+        ...(product.fractionConfig?.active && {
+          fractionConfig: { ...product.fractionConfig, value: 1, price: product.price },
+        }),
+      });
+      clearErrors("productsValidation");
+    } catch (error) {
+      if (!request.signal.aborted) toast.error(error?.message || "No se pudo agregar el producto.");
+    } finally {
+      if (!request.signal.aborted) {
+        productSelectionRequest.current = null;
+        setIsSelectingProduct(false);
+      }
     }
-  }, [reset, setValue]);
+  };
 
   const handleOpenCommentModal = useCallback((product, index) => {
     setSelectedProduct(() => ({ ...product, index }));
@@ -228,14 +288,14 @@ const BudgetForm = ({
 
     if (!customer) return;
 
+    setCustomerSearchQuery("");
+    clearErrors("customer");
     setValue("customer", customer, {
       shouldDirty: true,
       shouldTouch: true,
-      shouldValidate: true,
+      shouldValidate: hasBudgetCustomerFields(customer),
     });
-    clearErrors("customer");
-    trigger("customer");
-  }, [clearErrors, setValue, trigger]);
+  }, [clearErrors, setValue]);
 
   const actions = [
     {
@@ -436,18 +496,20 @@ const BudgetForm = ({
   ], [setValue]);
 
   const handleDraft = async (data) => {
+    if (productSelectionRequest.current) return;
     setValue("state", BUDGET_STATES.DRAFT.id);
     await handleCreate({ ...data, total: Number(total.toFixed(2)) }, BUDGET_STATES.DRAFT.id);
   };
   const handleConfirm = async (data) => {
+    if (productSelectionRequest.current) return;
     setValue('state', isConfirmed ? BUDGET_STATES.CONFIRMED.id : BUDGET_STATES.PENDING.id);
     await handleCreate({ ...data, total: Number(total.toFixed(2)) }, isConfirmed ? BUDGET_STATES.CONFIRMED.id : BUDGET_STATES.PENDING.id);
   };
 
   const validateShortcuts = {
-    canDraft: () => !isLoading && isDirty,
-    canConfirm: () => !isLoading,
-    canReset: () => isDirty,
+    canDraft: () => !isLoading && !isSelectingProduct && isDirty,
+    canConfirm: () => !isLoading && !isSelectingProduct,
+    canReset: () => isDirty || isSelectingProduct,
   };
 
   useKeyboardShortcuts([
@@ -590,33 +652,38 @@ const BudgetForm = ({
         <FieldsContainer>
           <FormField $flexDirection="row" flex="1">
             <FormField flex="1">
-              <SearchControlled
+              <RemoteSearchControlled
                 name="customer"
                 label="Cliente"
                 required
                 clearable
                 dataTestId="budget-customer-search"
                 placeholder="Martín Bueno"
+                search={activeCustomerSearch}
                 rules={{
                   validate: {
-                    required: (value) => !!value?.id || ERROR_MESSAGES.REQUIRED_FIELD,
+                    required: (value) => !!getCustomerSelectionId(value) || ERROR_MESSAGES.REQUIRED_FIELD,
+                    customerDetails: (value) =>
+                      hasBudgetCustomerFields(resolveCustomer(value)) ||
+                      (customerDetailError
+                        ? "No se pudieron cargar los datos del cliente."
+                        : "Se están cargando los datos del cliente."),
                     activeCustomer: (value) =>
-                      value?.state === CUSTOMER_STATES.ACTIVE.id ||
+                      resolveCustomer(value)?.state === CUSTOMER_STATES.ACTIVE.id ||
                       "No es posible confirmar ni dejar en estado pendiente o borrador, presupuestos con clientes inactivos.",
                     requiredAddress: (value) =>
                       isBudgetConfirmed(watchState) &&
-                        (!value?.addresses.length && !watchPickUp)
+                        (!resolveCustomer(value)?.addresses?.length && !watchPickUp)
                         ? "Dirección requerida."
                         : true,
                     requiredPhone: (value) =>
-                      isBudgetConfirmed(watchState) && !value?.phoneNumbers.length
+                      isBudgetConfirmed(watchState) && !resolveCustomer(value)?.phoneNumbers?.length
                         ? "Teléfono requerido."
                         : true,
                   }
                 }}
-                elements={customers}
-                searchFields={['name', 'id']}
                 onQueryChange={setCustomerSearchQuery}
+                getDisplayValue={(value) => getCustomerSelectionLabel(value, customerDetail)}
                 getResultProps={(customer) => ({
                   key: customer.id,
                   title: customer.name ?? "",
@@ -633,7 +700,6 @@ const BudgetForm = ({
                     </SearchResultDescription>
                   </SearchResultContent>
                 )}
-                persistSelection={true}
               />
             </FormField>
             <FormField $maxWidth={CONTENT_SIZES.MAX} $alignItems="flex-end" $flexDirection="row" flex="1">
@@ -704,22 +770,22 @@ const BudgetForm = ({
             render={() => null}
           />
           <FormField flex="1">
-            <SearchControlled
-              ref={productSearchRef}
+            <RemoteSearchControlled
+              key={productSearchKey}
               name="product"
               label="Producto"
               required
               clearAfterSelect
               dataTestId="budget-product-search"
-              placeholder="Televisor 100”"
+              disabled={isSelectingProduct}
+              placeholder={isSelectingProduct ? "Cargando producto..." : "Televisor 100”"}
               externalError={
                 errors.productsValidation && {
                   content: errors.productsValidation.message,
                   pointing: 'above',
                 }
               }
-              elements={products}
-              searchFields={['name', 'id']}
+              search={budgetProductSearch}
               getResultProps={(product) => ({
                 key: product.id,
                 title: product.name ?? "",
@@ -736,24 +802,7 @@ const BudgetForm = ({
                   </SearchResultDescription>
                 </SearchResultContent>
               )}
-              onAfterChange={(selectedProduct) => {
-                appendProduct({
-                  ...selectedProduct,
-                  quantity: selectedProduct?.state === PRODUCT_STATES.OOS.id ? 0 : 1,
-                  discount: 0,
-                  rowId: uuid(),
-                  delivered: 0,
-                  key: uuid(),
-                  ...(selectedProduct?.fractionConfig?.active && {
-                    fractionConfig: {
-                      ...selectedProduct?.fractionConfig,
-                      value: 1,
-                      price: selectedProduct?.price,
-                    }
-                  })
-                });
-                clearErrors("productsValidation");
-              }}
+              onAfterChange={handleProductSelect}
             />
           </FormField>
           <FormField flex="1" />
@@ -830,10 +879,10 @@ const BudgetForm = ({
         <TextAreaControlled name="comments" label={FIELD_LABELS.COMMENTS} placeholder="Pago con billetes de 100" />
         <BudgetFormActions>
           <SubmitAndRestore
-            canSubmitWithoutChanges={canSubmit}
+            canSubmitWithoutChanges={canSubmit && !isSelectingProduct}
             isLoading={isLoading && !isBudgetDraft(watchState)}
             disabled={isLoading}
-            isDirty={isDirty}
+            isDirty={isDirty && !isSelectingProduct}
             isUpdating={draft || isCloning}
             onReset={handleTryReset}
             color={currentState.color}
@@ -846,7 +895,7 @@ const BudgetForm = ({
               <IconedButton
                 icon={BUDGET_STATES.DRAFT.icon}
                 labelPosition="left"
-                disabled={isLoading || !isDirty}
+                disabled={isLoading || isSelectingProduct || !isDirty}
                 loading={isLoading && isBudgetDraft(watchState)}
                 type="button"
                 onClick={handleSubmit(handleDraft)}

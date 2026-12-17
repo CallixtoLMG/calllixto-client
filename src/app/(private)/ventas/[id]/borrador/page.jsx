@@ -2,8 +2,6 @@
 
 import { useUserContext } from "@/User";
 import { useConfirmBudget, useEditBudget, useGetBudget, } from "@/api/budgets";
-import { useCustomerCatalog } from "@/api/customers";
-import { useProductCatalog } from "@/api/productCatalogs";
 import { useGetSetting } from "@/api/settings";
 import { useConsumeStock } from "@/api/stock";
 import { UnsavedChangesModal } from "@/common/components/modals";
@@ -15,7 +13,6 @@ import { BUDGET_STATES, buildConsumeStockFlows, } from "@/components/budgets/bud
 import { isBudgetDraft } from "@/components/budgets/budgets.utils";
 import { Loader, useBreadcrumContext, useNavActionsContext } from "@/components/layout";
 import CreateBudgetPayments from "@/components/payments/CreateBudgetPayment";
-import { PRODUCT_STATES } from "@/components/products/products.constants";
 import { useBudgetTotals, useUnsavedChanges } from "@/hooks";
 import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
@@ -31,8 +28,6 @@ const BudgetDraft = ({ params }) => {
   const { setLabels } = useBreadcrumContext();
   const { resetActions } = useNavActionsContext();
   const { data: budget, isLoading: loadingBudget } = useGetBudget(id);
-  const { data: productsData, isLoading: loadingProducts, refetch: refetchProductsData, } = useProductCatalog();
-  const { data: customersData, isLoading: loadingCustomers } = useCustomerCatalog();
   const { data: paymentMethods, refetch: refetchPaymentMethods } = useGetSetting(ENTITIES.GENERAL);
   const { data: budgetSettings } = useGetSetting(ENTITIES.BUDGET);
   const editBudget = useEditBudget();
@@ -57,18 +52,6 @@ const BudgetDraft = ({ params }) => {
   });
 
   const isLoading = editMutation.isPending || confirmMutation.isPending || consumeStockMutation.isPending;
-
-  const EXCLUDED_STATES = useMemo(
-    () => new Set([PRODUCT_STATES.DELETED.id, PRODUCT_STATES.INACTIVE.id]),
-    []
-  );
-
-  const products = useMemo(
-    () => productsData?.products.filter((p) => !EXCLUDED_STATES.has(p.state)) ?? [],
-    [productsData, EXCLUDED_STATES]
-  );
-
-  const customers = customersData?.customers ?? [];
 
   const paymentMethodOptions = useMemo(
     () => mapToDropdownOptions(paymentMethods?.paymentMethods || []),
@@ -132,9 +115,8 @@ const BudgetDraft = ({ params }) => {
       { name: PAGES.BUDGETS.NAME },
       { name: id, label: { title: "Borrador", color: BUDGET_STATES.DRAFT.color } },
     ]);
-    refetchProductsData();
     refetchPaymentMethods();
-  }, [id, setLabels, refetchProductsData, refetchPaymentMethods]);
+  }, [id, setLabels, refetchPaymentMethods]);
 
   useEffect(() => {
     if (loadingBudget) return;
@@ -207,9 +189,8 @@ const BudgetDraft = ({ params }) => {
       render: () => (
         <Tab.Pane>
           <BudgetForm
+            key={id}
             budget={budget}
-            products={products}
-            customers={customers}
             user={userData}
             isLoading={isLoading}
             settings={budgetSettings}
@@ -247,8 +228,6 @@ const BudgetDraft = ({ params }) => {
 
   if (
     loadingBudget ||
-    loadingProducts ||
-    loadingCustomers ||
     !budget ||
     !isBudgetDraft(budget.state)
   ) {
