@@ -76,7 +76,7 @@ const ModalCreateCustomer = ({ isModalOpen, onClose, initialName = "" }) => {
       if (response?.statusOk) {
         toast.success("Cliente creado!");
         reset(getDefaultValues(""));
-        onClose(response.customer ?? data);
+        onClose({ ...data, ...response.customer });
         return;
       }
 

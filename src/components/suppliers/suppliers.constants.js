@@ -5,7 +5,6 @@ import { getAddressesForDisplay, getPhonesForDisplay } from "@/common/utils";
 import { Popup } from "semantic-ui-react";
 
 export const GET_SUPPLIER_QUERY_KEY = 'getSupplier';
-export const LIST_SUPPLIERS_QUERY_KEY = 'listSuppliers';
 export const SUPPLIERS_FILTERS_KEY = 'suppliersFilters';
 export const SUPPLIER_SORT_FIELDS = { id: 'id', name: 'name', state: 'state' };
 

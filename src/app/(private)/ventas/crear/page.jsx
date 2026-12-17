@@ -2,8 +2,7 @@
 
 import { useUserContext } from "@/User";
 import { useCreateBudget, useGetBudget } from "@/api/budgets";
-import { useCustomerCatalog } from "@/api/customers";
-import { useProductCatalog } from "@/api/productCatalogs";
+import { canSelectBudgetProduct, fetchProductsByIds } from "@/api/products";
 import { useGetSetting } from "@/api/settings";
 import { useConsumeStock } from "@/api/stock";
 import { UnsavedChangesModal } from "@/common/components/modals";
@@ -14,9 +13,9 @@ import CreateBudgetDeliveriesForm from "@/components/budgets/CreateBudgetDeliver
 import { BUDGET_STATES, buildConsumeStockFlows, createClonedBudget, createEmptyBudget } from "@/components/budgets/budgets.constants";
 import { Loader, useBreadcrumContext, useNavActionsContext } from "@/components/layout";
 import CreateBudgetPayments from "@/components/payments/CreateBudgetPayment";
-import { PRODUCT_STATES } from "@/components/products/products.constants";
 import { useBudgetTotals, useUnsavedChanges } from "@/hooks";
-import { useMutation } from "@tanstack/react-query";
+import { getSelectedAccountId } from "@/services/session";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FormProvider, useForm, useWatch } from "react-hook-form";
@@ -31,19 +30,39 @@ const CreateBudget = () => {
   const { push } = useRouter();
   const createBudget = useCreateBudget();
   const consumeStock = useConsumeStock();
-  const { data: productsData, isLoading: loadingProducts, refetch: refetchProductsData, isRefetching } = useProductCatalog();
-  const { data: customersData, isLoading: loadingCustomers } = useCustomerCatalog();
-  const { data: paymentMethods, refetch: refetchPaymentMethods } = useGetSetting(ENTITIES.GENERAL);
-  const { data: budgetSettings, isLoading: isLoadingBudgetSettings, isRefetching: isRefetchingSettings } = useGetSetting(ENTITIES.BUDGET);
   const cloneId = searchParams.get("clonar");
+  const isCloning = Boolean(cloneId);
+  const { data: paymentMethods, refetch: refetchPaymentMethods } = useGetSetting(ENTITIES.GENERAL);
+  const {
+    data: budgetSettings,
+    isPlaceholderData: isBudgetSettingsPlaceholder,
+    isLoading: isLoadingBudgetSettings,
+    isRefetching: isRefetchingSettings,
+  } = useGetSetting(ENTITIES.BUDGET);
   const { data: budget, isLoading: loadingBudget } = useGetBudget(cloneId);
+  const accountId = getSelectedAccountId(userData);
+  const cloneProductIds = useMemo(
+    () => isCloning ? [...new Set((budget?.products ?? []).map(({ id }) => id))] : [],
+    [budget?.products, isCloning],
+  );
+  const {
+    data: currentCloneProducts,
+    error: cloneProductsError,
+    isFetching: loadingCloneProducts,
+    isSuccess: cloneProductsLoaded,
+  } = useQuery({
+    queryKey: ["cloneBudgetProducts", accountId, cloneId, cloneProductIds],
+    queryFn: ({ signal }) => fetchProductsByIds(cloneProductIds, { signal }),
+    enabled: Boolean(accountId && cloneProductIds.length),
+    refetchOnMount: true,
+    retry: false,
+  });
 
   const createBudgetMutation = useMutation({ mutationFn: createBudget, });
   const consumeStockMutation = useMutation({ mutationFn: consumeStock, });
 
   const isLoading = createBudgetMutation.isPending || consumeStockMutation.isPending;
 
-  const isCloning = Boolean(cloneId);
   const isDraft = Boolean(budget && !cloneId);
   const [resolvedProductUpdatesCloneId, setResolvedProductUpdatesCloneId] = useState(null);
   const productUpdatesResolved = Boolean(cloneId) && resolvedProductUpdatesCloneId === cloneId;
@@ -53,17 +72,10 @@ const CreateBudget = () => {
     }
   }, [cloneId]);
 
-  const EXCLUDED_STATES = useMemo(
-    () => new Set([PRODUCT_STATES.DELETED.id, PRODUCT_STATES.INACTIVE.id]),
-    []
+  const cloneCatalogProducts = useMemo(
+    () => cloneProductsLoaded ? currentCloneProducts.filter(canSelectBudgetProduct) : undefined,
+    [cloneProductsLoaded, currentCloneProducts],
   );
-
-  const products = useMemo(
-    () => productsData?.products.filter(p => !EXCLUDED_STATES.has(p.state)) ?? [],
-    [productsData, EXCLUDED_STATES]
-  );
-
-  const customers = customersData?.customers ?? [];
 
   const paymentMethodOptions = useMemo(
     () => mapToDropdownOptions(paymentMethods?.paymentMethods || []),
@@ -103,7 +115,7 @@ const CreateBudget = () => {
   }, [isDraft, budget, userData?.name]);
 
   const emptyDefaults = useMemo(() => {
-    if (isCloning || isDraft) return null;
+    if (isCloning || isDraft || isBudgetSettingsPlaceholder) return null;
     if (!paymentMethodOptions?.length) return null;
 
     return {
@@ -111,7 +123,7 @@ const CreateBudget = () => {
       ...budgetSettings?.defaultsCreate,
       paymentMethods: paymentMethodOptions.map(m => m.value),
     };
-  }, [paymentMethodOptions, budgetSettings?.defaultsCreate, isCloning, isDraft, userData]);
+  }, [paymentMethodOptions, budgetSettings?.defaultsCreate, isCloning, isDraft, isBudgetSettingsPlaceholder, userData]);
 
   const defaultValues = clonedDefaults || draftDefaults || emptyDefaults;
 
@@ -153,9 +165,12 @@ const CreateBudget = () => {
 
   useEffect(() => {
     setLabels([{ name: PAGES.BUDGETS.NAME }, { name: 'Crear' }]);
-    refetchProductsData();
     refetchPaymentMethods();
-  }, [setLabels, refetchProductsData, refetchPaymentMethods]);
+  }, [setLabels, refetchPaymentMethods]);
+
+  useEffect(() => {
+    if (cloneProductsError) toast.error("No se pudieron verificar los productos. Se conservan los datos originales.");
+  }, [cloneProductsError]);
 
   const handleCreateBudget = async (data) => {
 
@@ -229,8 +244,7 @@ const CreateBudget = () => {
           <BudgetForm
             key={resetFormKey}
             budget={budget}
-            products={products}
-            customers={customers}
+            cloneCatalogProducts={cloneCatalogProducts}
             user={userData}
             isLoading={isLoading}
             settings={budgetSettings}
@@ -270,7 +284,7 @@ const CreateBudget = () => {
   ];
 
   return (
-    <Loader active={loadingProducts || loadingCustomers || loadingBudget || isRefetching || isLoadingBudgetSettings || isRefetchingSettings}>
+    <Loader active={loadingBudget || loadingCloneProducts || isLoadingBudgetSettings || isRefetchingSettings}>
       <FormProvider {...methods}>
         <Tab
           panes={panes}

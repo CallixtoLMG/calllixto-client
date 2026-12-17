@@ -65,6 +65,11 @@ const setup = (t, { foreignCustomerId, missingProductsPage } = {}) => {
   const axios = { getInstance: () => ({ get: async (url, options) => {
     calls.push({ url, ...options });
     if (failPage === options.params.pageNumber) throw new Error("Page failed");
+    if (url === "customers" && options.params.search) {
+      const exact = { id: "A0001" };
+      const items = [...Array.from({ length: 19 }, (_, i) => ({ id: `NAME-${i}` })), exact, exact, { id: "A00011" }];
+      return { data: { statusOk: true, customers: items, LastEvaluatedKey: {} } };
+    }
     const length = options.params.pageSize === 500 ? (options.params.pageNumber === 3 ? 200 : 500) : 20;
     const offset = (options.params.pageNumber - 1) * options.params.pageSize;
     const items = Array.from({ length }, (_, id) => ({
@@ -86,9 +91,11 @@ const setup = (t, { foreignCustomerId, missingProductsPage } = {}) => {
     "@/fetchUrls": { PATHS: constants.ENTITIES }, "./axios": axios, "./common": common,
     "./pagedLists": { ...paged, usePagedList: (state) => state },
   });
+  const remoteSearch = load("src/api/remoteSearch.js", { "./pagedLists": paged });
   const customers = load("src/api/customers.js", {
-    "@/common/constants": constants, "@/components/customers/customers.constants": { CUSTOMER_CATALOG_QUERY_KEY: "customerCatalog" },
+    "@/common/constants": constants, "@/components/customers/customers.constants": { CUSTOMER_STATES: { ACTIVE: { id: "ACTIVE" } } },
     "@/fetchUrls": { PATHS: constants.ENTITIES }, "./axios": axios, "./common": common, "./pagedLists": paged,
+    "@/services/session": { getSelectedAccountId: () => "account-a" }, "./remoteSearch": remoteSearch,
   });
   const range = { startDate: "2025-11-02T12:00:00", endDate: "2026-11-02T12:00:00" };
   const state = { appliedFilters: { ...budgetConstants.SALES_FILTERS, ...range }, hydrated: true, pageNumber: 1, pageSize: 20, sort: "id", order: "ASC" };
@@ -100,7 +107,8 @@ const setup = (t, { foreignCustomerId, missingProductsPage } = {}) => {
     renderToStaticMarkup(React.createElement(QueryClientProvider, { client }, React.createElement(Probe)));
     return result;
   };
-  return { client, calls, paged, api, customers, state, range, request, options, hook, fail: (page) => { failPage = page; } };
+  return { client, calls, paged, api, customers, remoteSearch, state, range, request, options, hook,
+    fail: (page) => { failPage = page; } };
 };
 
 test("Sales paging keeps applied range and sends count=false after the first total", async (t) => {
@@ -461,34 +469,35 @@ test("Sales and Customer budgets expose their own sort fields and keep remote ro
   assert.deepEqual(Array.from(table.headers.filter((header) => header.sortable), (header) => header.key), ["id", "date", "total", "paidAmount", "createdBy"]);
 });
 
-test("Customer catalog loads exactly 3 numeric pages for 1200 items, ignoring compatibility cursors", async (t) => {
+test("Customer suggestions request one active OR page, prioritize exact ID and stay bounded", async (t) => {
   const a = setup(t);
-  const data = await a.client.fetchQuery(a.customers.customerCatalogOptions());
-  assert.equal(data.customers.length, 1200);
-  assert.deepEqual(a.calls.map(({ params }) => params.pageNumber), [1, 2, 3]);
-  assert.deepEqual(a.calls.map(({ params }) => params.count), [true, false, false]);
-  assert.ok(a.calls.every(({ url, params }) => url === "customers" && params.pageSize === 500 && !Object.hasOwn(params, "LastEvaluatedKey")));
+  const signal = new AbortController().signal;
+  const items = await a.customers.activeCustomerSearch.search({ term: "a0001", signal });
+  assert.equal(items.length, 20);
+  assert.equal(items[0].id, "A0001");
+  assert.equal(new Set(items.map(({ id }) => id)).size, 20);
+  assert.deepEqual(plain(a.calls.map(({ params }) => params)), [{
+    state: "ACTIVE", search: "a0001", pageNumber: 1, pageSize: 20, count: false,
+  }]);
+  assert.ok(a.calls.every(call => call.url === "customers" && call.signal === signal));
 });
 
-test("Customer catalog failure publishes no partial collection and permits a fresh retry", async (t) => {
+test("Customer suggestion errors propagate without issuing more requests", async (t) => {
   const a = setup(t);
-  const options = a.customers.customerCatalogOptions();
-  a.fail(2);
-  await assert.rejects(a.client.fetchQuery(options), /Page failed/);
-  assert.equal(a.calls.length, 2);
-  assert.equal(a.client.getQueryData(options.queryKey), undefined);
-  a.fail(undefined);
-  assert.equal((await a.client.fetchQuery(options)).customers.length, 1200);
-  assert.deepEqual(a.calls.slice(2).map(({ params }) => params.pageNumber), [1, 2, 3]);
+  a.fail(1);
+  await assert.rejects(a.customers.activeCustomerSearch.search({ term: "a0001" }), /Page failed/);
+  assert.equal(a.calls.length, 1);
 });
 
-test("Customer mutations retire local writes and invalidate the numeric catalog; Budget mutations recount active Sales", async (t) => {
+test("Customer mutations invalidate suggestions without local writes; Budget mutations recount active Sales", async (t) => {
   const a = setup(t);
-  const catalogKey = a.customers.customerCatalogOptions().queryKey;
+  const queryKey = a.remoteSearch.remoteSearchKeys.term({
+    ...a.customers.activeCustomerSearch, accountId: "account-a", term: "a0",
+  });
   for (const hook of ["useCreateCustomer", "useEditCustomer", "useDeleteCustomer", "useSetCustomerState"]) {
-    a.client.setQueryData(catalogKey, { customers: [] });
+    a.client.setQueryData(queryKey, []);
     await a.hook(a.customers[hook])(hook === "useDeleteCustomer" ? "C1" : { id: "C1" });
-    assert.equal(a.client.getQueryState(catalogKey).isInvalidated, true);
+    assert.equal(a.client.getQueryState(queryKey).isInvalidated, true);
   }
   const observer = new QueryObserver(a.client, a.options());
   t.after(observer.subscribe(() => {}));

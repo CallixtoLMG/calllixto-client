@@ -1,10 +1,11 @@
 import { ENTITIES, INACTIVE, IN_MS, SET_STATE } from "@/common/constants";
-import { GET_BRAND_QUERY_KEY, LIST_BRANDS_QUERY_KEY } from "@/components/brands/brands.constants";
+import { BRAND_STATES, GET_BRAND_QUERY_KEY } from "@/components/brands/brands.constants";
 import { PATHS } from "@/fetchUrls";
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getInstance } from "./axios";
 import { useCreateItem, useDeleteItem, useEditItem, usePostUpdateItem } from './common';
 import { fetchAllListPages, invalidateServerLists, usePagedList } from './pagedLists';
+import { createIdOrNameSearch, invalidateRemoteSearch } from "./remoteSearch";
 
 export const usePagedBrands = (state) => usePagedList({ ...state, entity: ENTITIES.BRANDS, url: PATHS.BRANDS });
 
@@ -12,18 +13,14 @@ export const fetchBrandsForExport = ({ appliedFilters, sort, order }) => fetchAl
   entity: ENTITIES.BRANDS, url: PATHS.BRANDS, filters: appliedFilters, sort, order,
 });
 
-export function useListBrands() {
-  const query = useQuery({
-    queryKey: [LIST_BRANDS_QUERY_KEY],
-    queryFn: async ({ signal }) => ({ brands: await fetchAllListPages({
-      entity: ENTITIES.BRANDS, url: PATHS.BRANDS, signal,
-    }) }),
-    retry: false,
-    staleTime: IN_MS.ONE_DAY,
-  });
+export const activeBrandSearch = createIdOrNameSearch({
+  entity: ENTITIES.BRANDS, url: PATHS.BRANDS, filters: { state: BRAND_STATES.ACTIVE.id },
+});
 
-  return query;
-};
+const invalidateBrands = (queryClient) => Promise.all([
+  invalidateServerLists(queryClient, ENTITIES.BRANDS),
+  invalidateRemoteSearch(queryClient, ENTITIES.BRANDS),
+]);
 
 export function useGetBrand(id) {
   const getBrand = async (id) => {
@@ -57,9 +54,8 @@ export const useCreateBrand = () => {
       url: PATHS.BRANDS,
       value: brand,
       responseEntity: ENTITIES.BRAND,
-      invalidateQueries: [[LIST_BRANDS_QUERY_KEY]],
     });
-    if (data?.statusOk) await invalidateServerLists(queryClient, ENTITIES.BRANDS);
+    if (data?.statusOk) await invalidateBrands(queryClient);
     return data;
   };
 
@@ -76,9 +72,8 @@ export const useDeleteBrand = () => {
       skipStorageUpdate: true,
       id,
       url: `${PATHS.BRANDS}/${id}`,
-      invalidateQueries: [[LIST_BRANDS_QUERY_KEY]]
     });
-    if (data?.statusOk) await invalidateServerLists(queryClient, ENTITIES.BRANDS);
+    if (data?.statusOk) await invalidateBrands(queryClient);
     return data;
   };
 
@@ -96,9 +91,9 @@ export const useEditBrand = () => {
       url: `${PATHS.BRANDS}/${brand.id}`,
       value: brand,
       responseEntity: ENTITIES.BRAND,
-      invalidateQueries: [[LIST_BRANDS_QUERY_KEY], [GET_BRAND_QUERY_KEY, brand.id]]
+      invalidateQueries: [[GET_BRAND_QUERY_KEY, brand.id]]
     });
-    if (data?.statusOk) await invalidateServerLists(queryClient, ENTITIES.BRANDS);
+    if (data?.statusOk) await invalidateBrands(queryClient);
     return data;
   };
 
@@ -120,12 +115,9 @@ export const useSetBrandState = () => {
         ...(state === INACTIVE && { inactiveReason }),
       },
       responseEntity: ENTITIES.BRAND,
-      invalidateQueries: [
-        [LIST_BRANDS_QUERY_KEY],
-        [GET_BRAND_QUERY_KEY, id],
-      ],
+      invalidateQueries: [[GET_BRAND_QUERY_KEY, id]],
     });
-    if (data?.statusOk) await invalidateServerLists(queryClient, ENTITIES.BRANDS);
+    if (data?.statusOk) await invalidateBrands(queryClient);
     return data;
   };
 

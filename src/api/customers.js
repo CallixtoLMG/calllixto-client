@@ -1,12 +1,12 @@
 import { ENTITIES, INACTIVE, IN_MS, SET_STATE } from "@/common/constants";
-import { GET_CUSTOMER_QUERY_KEY, CUSTOMER_CATALOG_QUERY_KEY } from "@/components/customers/customers.constants";
+import { CUSTOMER_STATES, GET_CUSTOMER_QUERY_KEY } from "@/components/customers/customers.constants";
 import { PATHS } from "@/fetchUrls";
+import { getSelectedAccountId } from "@/services/session";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getInstance } from "./axios";
-import { useEffect } from "react";
-import { toast } from "react-hot-toast";
 import { useCreateItem, useDeleteItem, useEditItem, usePostUpdateItem } from "./common";
 import { fetchAllListPages, invalidateServerLists, usePagedList } from "./pagedLists";
+import { createIdOrNameSearch, invalidateRemoteSearch } from "./remoteSearch";
 
 export const usePagedCustomers = (state) => usePagedList({ ...state, entity: ENTITIES.CUSTOMERS, url: PATHS.CUSTOMERS });
 
@@ -14,49 +14,28 @@ export const fetchCustomersForExport = ({ appliedFilters, sort, order }) => fetc
   entity: ENTITIES.CUSTOMERS, url: PATHS.CUSTOMERS, filters: appliedFilters, sort, order,
 });
 
-export const customerCatalogOptions = () => ({
-  queryKey: [CUSTOMER_CATALOG_QUERY_KEY],
-  queryFn: async ({ signal }) => ({ customers: await fetchAllListPages({
-    entity: ENTITIES.CUSTOMERS, url: PATHS.CUSTOMERS, signal,
-  }) }),
-  staleTime: 5 * 60 * 1000,
-  retry: false,
+export const activeCustomerSearch = createIdOrNameSearch({
+  entity: ENTITIES.CUSTOMERS, url: PATHS.CUSTOMERS, filters: { state: CUSTOMER_STATES.ACTIVE.id },
 });
 
-export function useCustomerCatalog() {
-  const query = useQuery(customerCatalogOptions());
-  useEffect(() => {
-    if (query.error) toast.error(query.error.message);
-  }, [query.error]);
-  return query;
-}
-
-const invalidateCustomerLists = async (queryClient) => {
-  const queryKey = [CUSTOMER_CATALOG_QUERY_KEY];
-  await queryClient.cancelQueries({ queryKey });
-  await queryClient.invalidateQueries({ queryKey });
-  await invalidateServerLists(queryClient, ENTITIES.CUSTOMERS);
-};
+const invalidateCustomerLists = (queryClient) => Promise.all([
+  invalidateServerLists(queryClient, ENTITIES.CUSTOMERS),
+  invalidateRemoteSearch(queryClient, ENTITIES.CUSTOMERS),
+]);
 
 export function useGetCustomer(id) {
-  const getCustomer = async (id) => {
-    try {
-      const { data } = await getInstance().get(`${PATHS.CUSTOMERS}/${id}`);
-      return data?.customer ?? null;
-    } catch (error) {
-      throw error;
-    }
-  };
-
-  const query = useQuery({
-    queryKey: [GET_CUSTOMER_QUERY_KEY, id],
-    queryFn: () => getCustomer(id),
+  const accountId = getSelectedAccountId();
+  return useQuery({
+    queryKey: [GET_CUSTOMER_QUERY_KEY, id, accountId],
+    queryFn: async ({ signal }) => {
+      const { data } = await getInstance().get(`${PATHS.CUSTOMERS}/${encodeURIComponent(id)}`, { signal });
+      if (!data?.statusOk || data.customer?.id !== id) throw new Error("No se pudo cargar el cliente.");
+      return data.customer;
+    },
     retry: false,
     staleTime: IN_MS.ONE_HOUR,
-    enabled: !!id,
+    enabled: !!id && !!accountId,
   });
-
-  return query;
 };
 
 export const useCreateCustomer = () => {
@@ -89,7 +68,7 @@ export const useDeleteCustomer = () => {
       skipStorageUpdate: true,
       id,
       url: `${PATHS.CUSTOMERS}/${id}`,
-      invalidateQueries: []
+      invalidateQueries: [[GET_CUSTOMER_QUERY_KEY, id]]
     });
     if (data?.statusOk) await invalidateCustomerLists(queryClient);
     return data;

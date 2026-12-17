@@ -13,6 +13,7 @@ import { formatProductId, getBrandId, getProductId, getSupplierId } from "./prod
 export const GET_PRODUCT_QUERY_KEY = "getProduct";
 export const PRODUCTS_FILTERS_KEY = "productsFilters";
 export const MAIN_KEY = 'id';
+export const PRODUCT_ID_COMMA_ERROR = "ID inválido. No puede contener comas.";
 
 export const LIST_ATTRIBUTES = [
   "id",
