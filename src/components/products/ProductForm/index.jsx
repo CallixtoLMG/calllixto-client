@@ -21,7 +21,7 @@ import { useKeyboardShortcuts } from "@/hooks";
 import useSettingArrayField from "@/hooks/useSettingArrayField";
 import { forwardRef, useImperativeHandle } from "react";
 import { FormProvider, useForm } from "react-hook-form";
-import { EMPTY_PRODUCT, MEASSURE_UNITS } from "../products.constants";
+import { EMPTY_PRODUCT, MEASSURE_UNITS, PRODUCT_ID_COMMA_ERROR } from "../products.constants";
 import { calculateMargin, calculatePriceFromMargin, getBrandId, getMargin, getProductId, getSupplierId, isProductDeleted } from "../products.utils";
 
 const ProductForm = forwardRef(({
@@ -207,7 +207,11 @@ const ProductForm = forwardRef(({
                   placeholder="A0001"
                   rules={{
                     required: ERROR_MESSAGES.REQUIRED_FIELD_ALT,
-                    validate: (value) => {
+                    validate: (value, { supplier, brand }) => {
+                      const fullId = `${supplier?.id ?? ""}${brand?.id ?? ""}${value}`;
+                      if (!isUpdating && fullId.includes(",")) {
+                        return PRODUCT_ID_COMMA_ERROR;
+                      }
                       if (blacklist?.includes(value.trim().toUpperCase())) {
                         return "Este id se encuentra dentro de la lista de productos bloqueados.";
                       }

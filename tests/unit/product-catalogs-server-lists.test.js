@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const ts = require("typescript");
+const XLSX = require("xlsx");
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { QueryClient, QueryClientProvider, QueryObserver } = require("@tanstack/react-query");
@@ -25,7 +26,7 @@ const load = (file, dependencies) => {
     fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
   });
   const loaded = { exports: {} };
-  vm.runInNewContext(outputText, { module: loaded, exports: loaded.exports, console,
+  vm.runInNewContext(outputText, { module: loaded, exports: loaded.exports, console, AbortController,
     require: (name) => Object.hasOwn(dependencies, name) ? dependencies[name] : require(name),
   }, { filename: file });
   return loaded.exports;
@@ -66,7 +67,49 @@ test("BudgetForm imports successfully and builds attributes from the shared prod
   assert.equal(typeof BudgetForm, "function");
 });
 
-const createAdapter = (t, total = 1200, { searchResults = [], productDetail } = {}) => {
+test("ProductForm creation rejects commas in the complete ID and retains the blacklist", () => {
+  let idRules;
+  const ProductForm = load("src/components/products/ProductForm/index.jsx", {
+    "@/api/brands": {},
+    "@/api/suppliers": {},
+    "@/common/components/buttons": { SubmitAndRestore: Box },
+    "@/common/components/custom": { FieldsContainer: Box, Form: Box, FormField: Box, Icon: Box, Message: Box },
+    "@/common/components/form": {
+      DropdownControlled: Box, IconedButtonControlled: Box, PercentField: Box, PriceControlled: Box,
+      RemoteSearchControlled: Box, TextAreaControlled: Box, TextField: Box,
+      TextControlled: ({ name, rules }) => { if (name === "id") idRules = rules; return null; },
+    },
+    "@/common/components/form/Search/styles": {},
+    "@/common/constants": { ...constants, ERROR_MESSAGES: { REQUIRED_FIELD_ALT: "Obligatorio" }, RULES: {}, SHORTKEYS: {} },
+    "@/common/utils": {},
+    "@/components/brands/brands.constants": {},
+    "@/components/suppliers/suppliers.constants": {},
+    "@/hooks": { useKeyboardShortcuts() {} },
+    "@/hooks/useSettingArrayField": { default: () => ({ options: [] }) },
+    "../products.constants": productConstants,
+    "../products.utils": { ...productUtils, isProductDeleted: () => false },
+    "react-hook-form": {
+      FormProvider: Box,
+      useForm: () => ({ handleSubmit() {}, watch: () => [], formState: {} }),
+    },
+  }).default;
+  const associations = { supplier: { id: "AA" }, brand: { id: "BB" } };
+  const render = (isUpdating) => renderToStaticMarkup(React.createElement(ProductForm, {
+    isUpdating, blacklist: ["BLOCKED"],
+  }));
+
+  render(false);
+  assert.equal(idRules.required, "Obligatorio");
+  assert.match(idRules.validate("1,2", associations), /ID inválido.*comas/);
+  assert.match(idRules.validate("12", { ...associations, brand: { id: "B," } }), /ID inválido.*comas/);
+  assert.match(idRules.validate(" blocked ", associations), /lista de productos bloqueados/);
+  assert.equal(idRules.validate("1-2", associations), true);
+
+  render(true);
+  assert.equal(idRules.validate("1,2", associations), true);
+});
+
+const createAdapter = (t, total = 1200, { searchResults = [], productDetail, idsResponse } = {}) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   t.after(() => client.clear());
   const calls = [];
@@ -77,6 +120,7 @@ const createAdapter = (t, total = 1200, { searchResults = [], productDetail } = 
       calls.push({ url, ...options });
       if (url === "settings") return { data: { statusOk: true, settings: [{ entity: "products" }] } };
       if (url.startsWith("products/")) return { data: { product: productDetail } };
+      if (options.params.ids) return { data: idsResponse(options.params.ids.split(",")) };
       if (options.params.search) return { data: { statusOk: true, products: searchResults } };
       const { pageNumber, pageSize, supplierId = "ALL" } = options.params;
       if (pageNumber === failPage) throw new Error("Page failed");
@@ -114,12 +158,306 @@ const createAdapter = (t, total = 1200, { searchResults = [], productDetail } = 
     fail: (page) => { failPage = page; }, failMutation: () => { mutationResult = { statusOk: false }; } };
 };
 
-test("Budget product search sends one bounded GET and keeps out-of-stock matches", async (t) => {
+test("exact product IDs are deduplicated and batched with count", async (t) => {
+  const ids = Array.from({ length: 102 }, (_, index) => `P${index}`);
+  const missing = ids.at(-1);
+  const { api, calls } = createAdapter(t, 0, {
+    idsResponse: (ids) => {
+      const products = ids.filter((id) => id !== missing).map((id) => ({ id }));
+      return { statusOk: true, products, count: products.length };
+    },
+  });
+  const signal = new AbortController().signal;
+
+  assert.deepEqual(plain(await api.fetchProductsByIds([], { signal })), []);
+  const products = await api.fetchProductsByIds([ids[0], ...ids], { signal });
+  assert.deepEqual(Array.from(products, ({ id }) => id), ids.slice(0, -1));
+  assert.deepEqual(plain(calls.map(({ params }) => params)), [
+    { ids: ids.slice(0, 100).join(","), pageNumber: 1, pageSize: 100, count: true },
+    { ids: ids.slice(100).join(","), pageNumber: 1, pageSize: 2, count: true },
+  ]);
+  assert.ok(calls.every((call) => call.url === "products" && call.signal === signal));
+});
+
+test("exact product IDs split batches by encoded URL size", async (t) => {
+  const ids = Array.from({ length: 100 }, (_, index) => `P${index}${"ñ".repeat(12)}`);
+  const { api, calls } = createAdapter(t, 0, {
+    idsResponse: (ids) => ({ statusOk: true, products: ids.map((id) => ({ id })), count: ids.length }),
+  });
+
+  assert.equal((await api.fetchProductsByIds(ids)).length, ids.length);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(({ params }) => encodeURIComponent(params.ids).length <= 4_000));
+  await assert.rejects(api.fetchProductsByIds(["P,1"]), /no se puede consultar en lote/);
+  assert.equal(calls.length, 2);
+});
+
+test("exact product IDs reject incomplete, unexpected and failed responses", async (t) => {
+  let response;
+  const { api } = createAdapter(t, 0, { idsResponse: () => response });
+  for (const [products, count] of [
+    [[{ id: "P1" }], 2],
+    [[{ id: "OTHER" }], 1],
+    [[{ id: "P1" }, { id: "P1" }], 2],
+  ]) {
+    response = { statusOk: true, products, count };
+    await assert.rejects(api.fetchProductsByIds(["P1", "P2"]), /incompleto o inválido/);
+  }
+  response = { statusOk: false, products: [], count: 0 };
+  await assert.rejects(api.fetchProductsByIds(["P1"]), /No se pudo cargar el listado/);
+});
+
+test("budget cloning requests only original IDs and compares only after a complete response", async (t) => {
+  const active = { id: "P1", state: "ACTIVE", price: 20 };
+  const outOfStock = { id: "P2", state: "OOS" };
+  const inactive = { id: "P3", state: "INACTIVE" };
+  const deleted = { id: "P4", state: "DELETED" };
+  const products = [active, outOfStock, inactive, deleted];
+  let incomplete = false;
+  const { api, calls } = createAdapter(t, 0, {
+    idsResponse: () => ({ statusOk: true, products, count: products.length + Number(incomplete) }),
+  });
+  let cloneId, budget, cloneQuery, form;
+  let cloneResult = {};
+  const Tab = ({ panes }) => panes[0].render();
+  Tab.Pane = Box;
+  const Page = load("src/app/(private)/ventas/crear/page.jsx", {
+    "@/User": { useUserContext: () => ({ userData: {} }) },
+    "@/api/budgets": { useCreateBudget() {}, useGetBudget: () => ({ data: budget }) },
+    "@/api/products": api,
+    "@/api/settings": { useGetSetting: () => ({}) },
+    "@/api/stock": { useConsumeStock() {} },
+    "@/common/components/modals": { UnsavedChangesModal: () => null },
+    "@/common/constants": { ENTITIES: {}, PAGES: {} },
+    "@/common/utils": { mapToDropdownOptions: () => [] },
+    "@/components/budgets/BudgetForm": { default: (props) => { form = props; return null; } },
+    "@/components/budgets/CreateBudgetDeliveriesForm": {},
+    "@/components/budgets/budgets.constants": {
+      BUDGET_STATES: { CONFIRMED: { id: "CONFIRMED" } },
+      createClonedBudget: ({ budget }) => budget,
+    },
+    "@/components/layout": { Loader: Box, useBreadcrumContext: () => ({}), useNavActionsContext: () => ({}) },
+    "@/components/payments/CreateBudgetPayment": {},
+    "@/hooks": { useBudgetTotals: () => ({}), useUnsavedChanges: () => ({}) },
+    "@/services/session": { getSelectedAccountId: () => "account" },
+    "@tanstack/react-query": {
+      useMutation: () => ({}), useQuery: (options) => { cloneQuery = options; return cloneResult; },
+    },
+    "next/navigation": { useRouter: () => ({}), useSearchParams: () => ({ get: () => cloneId }) },
+    "react-hook-form": { FormProvider: Box, useForm: () => ({}), useWatch() {} },
+    "semantic-ui-react": { Tab },
+  }).default;
+  const render = () => renderToStaticMarkup(React.createElement(Page));
+
+  render();
+  assert.equal(cloneQuery.enabled, false);
+  cloneId = "B1";
+  render();
+  assert.equal(cloneQuery.enabled, false);
+  budget = { products: ["P1", "P1", "P2", "P3", "P4", "MISSING"].map((id) => ({ id })) };
+  render();
+  assert.equal(cloneQuery.enabled, true);
+  assert.equal(form.cloneCatalogProducts, undefined);
+  const data = await cloneQuery.queryFn({ signal: new AbortController().signal });
+  assert.deepEqual(plain(calls.map(({ params }) => params)), [{
+    ids: "P1,P2,P3,P4,MISSING", pageNumber: 1, pageSize: 5, count: true,
+  }]);
+  cloneResult = { data, isSuccess: true };
+  render();
+  assert.deepEqual(plain(form.cloneCatalogProducts), [active, outOfStock]);
+
+  incomplete = true;
+  await assert.rejects(cloneQuery.queryFn({}), /incompleto o inválido/);
+  cloneResult = { data, error: new Error("Lote incompleto"), isSuccess: false };
+  render();
+  assert.equal(form.cloneCatalogProducts, undefined);
+  assert.equal(form.budget, budget);
+});
+
+const productImportWorkbook = (rows) => {
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ["Código", "Nombre", "Costo", "Precio", "Control de stock", "Comentarios"],
+    ...rows,
+  ]));
+  return XLSX.write(workbook, { bookType: "xlsx", type: "binary" });
+};
+
+const setupProductImport = (api, isCreating, { writeResponse = async () => ({ data: { statusOk: true } }) } = {}) => {
+  const states = [];
+  const refs = [];
+  let stateIndex, refIndex, submitted;
+  let values = {};
+  const writes = [];
+  const errors = [];
+  const downloads = [];
+  const write = async (rows) => {
+    writes.push(plain(rows));
+    return writeResponse();
+  };
+  const Import = load("src/components/products/BatchImportProducts/index.jsx", {
+    "@/api/products": { ...api, useCreateBatch: () => write, useEditBatch: () => write },
+    "@/api/settings": { useGetSetting: () => ({ refetch: async () => ({ data: { blacklist: ["BLOCKED"] } }) }) },
+    "@/common/components/form": {},
+    "@/common/constants": constants,
+    "@/common/utils": {
+      downloadExcel: (rows) => downloads.push(rows),
+      normalizeText: (text = "") => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(),
+    },
+    "@/common/utils/dates": { now: () => "new-date" },
+    "@/common/utils/pluralization": { formatCount: String, pluralize: (count, one, many) => count === 1 ? one : many },
+    "@tanstack/react-query": {
+      useMutation: ({ mutationFn, onSuccess, onError }) => ({
+        isPending: false,
+        mutate: (input) => {
+          submitted = mutationFn(input).then(onSuccess, (error) => {
+            onError(error);
+            throw error;
+          });
+        },
+      }),
+    },
+    react: {
+      useCallback: (fn) => fn, useMemo: (fn) => fn(), useEffect() {},
+      useRef: (initial) => {
+        const index = refIndex++;
+        return refs[index] ?? (refs[index] = { current: initial });
+      },
+      useState: (initial) => {
+        const index = stateIndex++;
+        if (!(index in states)) states[index] = initial;
+        return [states[index], (next) => { states[index] = next; }];
+      },
+    },
+    "react-hook-form": {
+      useForm: () => ({
+        handleSubmit: (fn) => () => fn(values),
+        reset: (next) => { values = next; },
+        setValue: (key, value) => { values[key] = value; },
+        watch: (key, initial) => values[key] ?? initial,
+      }),
+    },
+    "react-hot-toast": { toast: { error: (message) => errors.push(message), success() {} } },
+    "semantic-ui-react": {},
+    "../BatchImport": { BatchImport: Box },
+    "../ConfirmDownloadModal": { ConfirmDownloadModal: Box },
+    "../products.constants": productConstants,
+  }).BatchImportProducts;
+  const render = () => {
+    stateIndex = 0;
+    refIndex = 0;
+    const [batch, report] = Import({ isCreating }).props.children;
+    return { batch: batch.props, report: report.props };
+  };
+  return { render, writes, errors, downloads, submitted: () => submitted };
+};
+
+for (const isCreating of [true, false]) {
+  test(`product Excel import validates exact IDs and preserves ${isCreating ? "create" : "update"} payloads`, async (t) => {
+    const existing = { id: "AABB1", state: "DELETED", name: "Anterior", cost: 2, price: 10,
+      stockControl: false, comments: "Antes", updatedAt: "old-date" };
+    const { api, calls } = createAdapter(t, 0, {
+      idsResponse: () => ({ statusOk: true, products: [existing], count: 1 }),
+    });
+    const importer = setupProductImport(api, isCreating);
+    const file = productImportWorkbook([
+      [" aabb1 ", "Nueva", 2, 12, "Sí", "Actual"],
+      ["aabb2", "Producto", 3, 15, "No", "Alta"],
+      ["dup", "Duplicado"],
+      [" DUP ", "Duplicado"],
+      ["blocked", "Bloqueado"],
+      [" bad,id ", "Inválido"],
+      ["", "Sin código"],
+    ]);
+    const { batch } = importer.render();
+    assert.equal(batch.onBeforeOpenFile, undefined);
+    const validation = batch.onBeforeRead();
+    assert.equal(calls.length, 0);
+    await batch.onFileRead(file, { beforeReadData: validation });
+
+    assert.deepEqual(plain(calls.map(({ params }) => params)), [
+      { ids: "AABB1,AABB2", pageNumber: 1, pageSize: 2, count: true },
+    ]);
+    const ready = importer.render();
+    assert.deepEqual(Array.from(ready.batch.rows, ({ id }) => id), [isCreating ? "AABB2" : "AABB1"]);
+    ready.report.onConfirm();
+    assert.deepEqual(Array.from(importer.downloads[0].slice(1), (row) => row.at(-1)), [
+      isCreating ? "Este producto ya existe" : "Este producto no existe",
+      "Este producto se encuentra duplicado", "Este producto se encuentra duplicado",
+      "Este producto se encuentra en la lista de productos bloqueados", "ID inválido. No puede contener comas.",
+      "Este producto no tiene id",
+    ]);
+    ready.batch.onSubmit();
+    await importer.submitted();
+    assert.deepEqual(importer.writes, [[isCreating
+      ? { id: "AABB2", name: "Producto", cost: 3, price: 15, stockControl: false, comments: "Alta" }
+      : { id: "AABB1", name: "Nueva", price: 12, stockControl: true, comments: "Actual", updatedAt: "new-date",
+        previousVersion: { name: "Anterior", price: 10, stockControl: false, comments: "Antes", updatedAt: "old-date" } },
+    ]]);
+  });
+}
+
+test("product Excel import blocks writes after incomplete lookup and retries the same file", async (t) => {
+  let incomplete = false;
+  const { api, calls } = createAdapter(t, 0, {
+    idsResponse: () => ({ statusOk: true, products: [], count: Number(incomplete) }),
+  });
+  const importer = setupProductImport(api, true);
+  const file = productImportWorkbook([["P1", "Nuevo"]]);
+  const processFile = async () => {
+    const { batch } = importer.render();
+    await batch.onFileRead(file, { beforeReadData: batch.onBeforeRead() });
+    return importer.render();
+  };
+  const first = await processFile();
+  assert.equal(first.batch.rows.length, 1);
+
+  incomplete = true;
+  const failed = await processFile();
+  assert.equal(failed.batch.rows.length, 0);
+  assert.equal(failed.batch.disabled, false);
+  failed.batch.onSubmit();
+  assert.equal(importer.writes.length, 0);
+  assert.match(importer.errors[0], /incompleto o inválido.*reintentar/);
+
+  incomplete = false;
+  const retried = await processFile();
+  retried.batch.onSubmit();
+  await importer.submitted();
+  assert.equal(importer.writes.length, 1);
+  assert.equal(calls.length, 3);
+});
+
+test("product Excel import verifies again after a failed write", async (t) => {
+  let exists = false;
+  const { api, calls } = createAdapter(t, 0, {
+    idsResponse: () => ({ statusOk: true, products: exists ? [{ id: "P1" }] : [], count: Number(exists) }),
+  });
+  const importer = setupProductImport(api, true, { writeResponse: async () => {
+    exists = true;
+    throw new Error("Falló la escritura");
+  } });
+  const file = productImportWorkbook([["P1", "Nuevo"]]);
+  const readFile = async () => {
+    const { batch } = importer.render();
+    await batch.onFileRead(file, { beforeReadData: batch.onBeforeRead() });
+    return importer.render().batch;
+  };
+
+  const ready = await readFile();
+  ready.onSubmit();
+  await assert.rejects(importer.submitted(), /Falló la escritura/);
+  importer.render().batch.onSubmit();
+  assert.equal(importer.writes.length, 1);
+  const retried = await readFile();
+  assert.equal(retried.rows.length, 0);
+  assert.equal(calls.length, 2);
+});
+
+test("Budget product search sends one bounded GET with excludeStates and keeps out-of-stock matches", async (t) => {
   const searchResults = [
     { id: "ABCD1", state: "ACTIVE" },
     { id: "ABCD2", state: "OOS", stock: 0 },
-    { id: "ABCD3", state: "INACTIVE" },
-    { id: "ABCD4", state: "DELETED" },
   ];
   const { api, calls } = createAdapter(t, 0, { searchResults });
   const signal = new AbortController().signal;
@@ -131,7 +469,7 @@ test("Budget product search sends one bounded GET and keeps out-of-stock matches
   assert.equal(calls[0].url, "products");
   assert.equal(calls[0].signal, signal);
   assert.deepEqual(plain(calls[0].params), {
-    search: "abcd2", pageNumber: 1, pageSize: 20, count: false,
+    search: "abcd2", excludeStates: "INACTIVE,DELETED", pageNumber: 1, pageSize: 20, count: false,
   });
 });
 
@@ -163,26 +501,15 @@ test("Budget product selection rejects a product made inactive after search", as
 });
 
 for (const total of [500, 1200]) {
-  test(`product catalog: ${total} items, finite numeric pages, ignores compatibility cursor`, async (t) => {
+  test(`supplier catalog: ${total} items, finite numeric pages, ignores compatibility cursor`, async (t) => {
     const { client, calls, catalogs } = createAdapter(t, total);
-    const result = await client.fetchQuery(catalogs.productCatalogOptions());
-    assert.equal(result.products.length, total);
+    const result = await client.fetchQuery(catalogs.supplierProductsOptions("VA"));
+    assert.equal(result.length, total);
     assert.deepEqual(calls.map(({ params }) => params.pageNumber), total === 500 ? [1] : [1, 2, 3]);
     assert.deepEqual(calls.map(({ params }) => params.count), total === 500 ? [true] : [true, false, false]);
     assert.ok(calls.every(({ params }) => params.pageSize === 500 && !Object.hasOwn(params, "LastEvaluatedKey")));
   });
 }
-
-test("catalog failure publishes no partial collection, stops, and permits retry", async (t) => {
-  const { client, calls, catalogs, fail } = createAdapter(t);
-  fail(2);
-  await assert.rejects(client.fetchQuery(catalogs.productCatalogOptions()), /Page failed/);
-  assert.equal(client.getQueryData(catalogs.productCatalogKeys.all), undefined);
-  assert.equal(calls.length, 2);
-  fail(undefined);
-  assert.equal((await client.fetchQuery(catalogs.productCatalogOptions())).products.length, 1200);
-  assert.deepEqual(calls.slice(2).map(({ params }) => params.pageNumber), [1, 2, 3]);
-});
 
 test("supplier tools reuse one complete cache per supplier, never share suppliers", async (t) => {
   const { client, calls, catalogs } = createAdapter(t);
@@ -195,7 +522,6 @@ test("supplier tools reuse one complete cache per supplier, never share supplier
   await client.fetchQuery(catalogs.supplierProductsOptions("XX"));
   assert.equal(calls.length, 6);
   assert.ok(calls.slice(3).every(({ params }) => params.supplierId === "XX"));
-  assert.equal(client.getQueryData(catalogs.productCatalogKeys.all), undefined);
 });
 
 test("failed supplier page aborts before tool runs and leaves no partial cache", async (t) => {
@@ -228,7 +554,7 @@ test("products list adapter sends filters, paging and sorting; export uses all a
   }
 });
 
-test("CRUD and supplier deletion invalidate the affected supplier, catalog, suggestions and visible list", async (t) => {
+test("CRUD and supplier deletion invalidate the affected supplier catalog, suggestions and visible list", async (t) => {
   const { client, calls, paged, catalogs, api, hook, failMutation } = createAdapter(t, 1);
   const filters = { id: "", name: "", state: "" };
   const state = { appliedFilters: filters, pageNumber: 1, pageSize: 20, hydrated: true };
@@ -243,13 +569,13 @@ test("CRUD and supplier deletion invalidate the affected supplier, catalog, sugg
     ["useDeleteProduct", "VABB001"], ["useSetProductState", { id: "VABB001" }],
     ["useRecoverProduct", { id: "VABB001" }], ["useBatchDeleteProducts", ["VABB001"]], ["useDeleteBySupplierId", "VA"],
   ]) {
-    client.setQueryData(va, []); client.setQueryData(xx, []); client.setQueryData(catalogs.productCatalogKeys.all, { products: [] });
+    client.setQueryData(va, []);
+    client.setQueryData(xx, []);
     client.setQueryData(suggestions, []);
     const before = calls.length;
     await hook(api[name])(value);
     assert.equal(client.getQueryState(va).isInvalidated, true, name);
     assert.equal(client.getQueryState(xx).isInvalidated, false, name);
-    assert.equal(client.getQueryState(catalogs.productCatalogKeys.all).isInvalidated, true, name);
     assert.equal(client.getQueryState(suggestions).isInvalidated, true, name);
     assert.equal(calls.length, before + 1, name);
     assert.equal(calls.at(-1).params.count, true, name);

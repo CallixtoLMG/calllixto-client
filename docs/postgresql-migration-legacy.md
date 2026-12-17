@@ -46,7 +46,7 @@ Registro de la migración PostgreSQL. Búsqueda remota activa para Marca y Prove
 | Budgets History: cursor `entityList`/`LastEvaluatedKey`, tabla/escrituras Dexie y restore específico. | 0. | Hook eliminado; migración Dexie v5 retira budgets; mutaciones usan skipStorageUpdate. Helpers globales conservados por Users/Cash. | Eliminación de Historial. | ELIMINADO |
 | Fechas de Historial y Setting `budget.historyDateRanges`. | `/ventas`; Configuración → Ventas. | Trasladados Desde/Hasta y presets existentes. Key backend conservada por contrato, con consumidor y textos de Ventas; no es runtime de Historial. | Eliminación de Historial. | TRASLADADO |
 | `useCustomerCatalog` — catálogo numérico completo de Clientes. | 0. Alta de Venta, borrador y cliente por defecto usan sugerencias remotas. | Retirados hook, opciones, key e invalidación propia de catálogo. | Etapa 2 de búsqueda remota. | ELIMINADO |
-| `useProductCatalog` — colección completa TRANSITORIA. | Clonado de Ventas y `BatchImportProducts`. | Comparación del clonado, validación y versiones previas en importación. Entregas ya consulta detalle por ID único. | Mantener los recorridos actuales hasta confirmar consulta por múltiples IDs exactos. | PENDIENTE |
+| `useProductCatalog` — colección global de Productos. | 0. Importación, clonado y Entregas consultan por múltiples IDs exactos. | Retirados hook, opciones y caché global. Las herramientas por proveedor y el Excel conservan sus recorridos completos. | Migración a `ids`. | ELIMINADO |
 | Catálogos completos de Marcas/Proveedores en Productos. | 0. Alta de Producto usa sugerencias remotas. | Retirados `useListBrands`, `useListSuppliers`, sus keys y refetch de montaje. | Etapa 1 de búsqueda remota. | ELIMINADO |
 | Filtro de vendedores de Ventas. | `ServerBudgetsPage`: campo de texto `createdBy` aplicado a `GET /budgets` al buscar. | El listado ya filtra en servidor y el campo no carga usuarios. | Un selector futuro requiere contrato de búsqueda paginada de Usuarios, identidad y tratamiento de vendedores históricos. | SIN MIGRACIÓN ACTUAL |
 | Excel remoto de Clientes, Proveedores, Marcas, Productos y Gastos. | Listados principales. | `fetchAllListPages` usa filtros y orden aplicados, pide `count` en página 1 y valida cantidad final e IDs repetidos. Gastos usa lotes de 20 y recupera las columnas históricas. | Exports principales remotos completos. | RESUELTO |
@@ -64,7 +64,7 @@ Registro de la migración PostgreSQL. Búsqueda remota activa para Marca y Prove
 - Marca y Proveedor empezaron con dos GET paralelas por ID y nombre. El contrato vigente usa `search` en una GET por término.
 - `useRemoteSearch` aplica mínimo configurable de 2 caracteres y debounce de 300 ms. React Query conserva resultados frescos 60 s por cuenta, entidad, término y filtros. Envía `AbortSignal` a la GET. Cambiar o limpiar el término retira resultados obsoletos. CRUD y cambio de estado invalidan las sugerencias de la entidad.
 - Se retiraron los catálogos completos de alta de Producto y sus refetch de montaje. El selector conserva el objeto elegido y los prefijos de ID. Detalle/edición mantiene las asociaciones fijas.
-- Se mantienen catálogos de Productos para comparación de clonado, Entregas, importación y operaciones masivas por proveedor, además de recorridos para Excel.
+- Al cierre de Etapa 1, seguían los catálogos de Productos para clonado, Entregas, importación y operaciones masivas por proveedor, además de los recorridos para Excel.
 
 ## Etapa 2 — búsqueda remota de Clientes
 
@@ -80,8 +80,8 @@ Registro de la migración PostgreSQL. Búsqueda remota activa para Marca y Prove
 
 ## Etapa 3 — búsqueda remota de Productos en Ventas
 
-- **Pendiente backend.** Confirmar el contrato de `state` combinado con `search` en `GET /products`, incluidos los estados elegibles y su aplicación antes de paginar. Hasta confirmarlo, el buscador de `BudgetForm` mantiene el filtro local de `INACTIVE` y `DELETED` y conserva los productos `OOS` como seleccionables. La primera página puede mostrar menos de 20 sugerencias tras el filtro local.
-- **Pendiente backend.** Confirmar consulta de Productos por múltiples IDs exactos para clonado, importación y entregas. Acordar límites, campos devueltos y cómo distinguir IDs inexistentes de fallos parciales. Hasta confirmarlo, mantener catálogo completo en clonado e importación y GET individuales por ID único en entregas.
+- **Resuelto en staging.** El buscador de `BudgetForm` en alta y borradores envía `excludeStates=INACTIVE,DELETED` junto con `search` en `GET /products`. El servidor excluye ambos estados antes de paginar y conserva `OOS`. Se retiró el filtro de estados de las sugerencias en el cliente. Sigue la validación de estado al seleccionar.
+- **Confirmado en staging.** `GET /products?ids=ID1,ID2` pagina coincidencias exactas y omite IDs inexistentes. Entregas, clonado e importación consultan hasta 100 IDs únicos por lote, con límite de URL y validación de completitud mediante `count=true`. El importador lee el Excel antes de consultar los IDs elegibles y usa ese resultado para validar existencia y construir las versiones previas. Si falla la consulta, bloquea la importación y permite volver a elegir el archivo.
 
 ## Evidencia histórica de revisión en PR4 (previa a PR5)
 

@@ -1,5 +1,4 @@
-import { useProductCatalog } from "@/api/productCatalogs";
-import { useCreateBatch, useEditBatch } from "@/api/products";
+import { fetchProductsByIds, useCreateBatch, useEditBatch } from "@/api/products";
 import { useGetSetting } from "@/api/settings";
 import { PriceControlled, TextControlled } from "@/common/components/form";
 import { COLORS, ENTITIES, FIELD_LABELS, ICONS, TOOLTIPS } from "@/common/constants";
@@ -14,15 +13,15 @@ import { Checkbox } from "semantic-ui-react";
 import * as XLSX from "xlsx";
 import { BatchImport } from "../BatchImport";
 import { ConfirmDownloadModal } from "../ConfirmDownloadModal";
+import { PRODUCT_ID_COMMA_ERROR } from "../products.constants";
 
 export const BatchImportProducts = ({ isCreating, triggerClassName }) => {
-  const { data, isLoading: loadingProducts, refetch: refetchProducts } = useProductCatalog({ enabled: false });
-  const products = useMemo(() => data?.products, [data?.products]);
   const methods = useForm();
   const { handleSubmit, reset, watch, setValue } = methods;
   const [open, setOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isReadingFile, setIsReadingFile] = useState(false);
+  const [isValidatingFile, setIsValidatingFile] = useState(false);
   const [downloadProducts, setDownloadProducts] = useState([]);
   const [showConfirmationModal, setShowConfirmationModal] = useState(false);
   const [showUnprocessedModal, setShowUnprocessedModal] = useState(false);
@@ -33,20 +32,15 @@ export const BatchImportProducts = ({ isCreating, triggerClassName }) => {
   const { refetch: refetchBlacklist } = useGetSetting(ENTITIES.PRODUCT);
   const inputRef = useRef();
   const formRef = useRef(null);
-  const [existingIds, setExistingIds] = useState({});
+  const existingProducts = useRef(null);
+  const fileValidation = useRef(null);
+  const isLoading = isReadingFile || isValidatingFile;
   const totalProducts = importedProductsCount + downloadProducts.length;
   const createBatch = useCreateBatch();
   const editBatch = useEditBatch();
   const handleBatchAction = isCreating ? createBatch : editBatch;
 
-  useEffect(() => {
-    const ids = products?.reduce((acc, product) => {
-      acc[product.id?.toUpperCase()] = product;
-      return acc;
-    }, {});
-
-    setExistingIds(ids);
-  }, [products]);
+  useEffect(() => () => fileValidation.current?.abort(), []);
 
   const parseStockControl = (value) => {
     return normalizeText(value) === "si";
@@ -62,47 +56,58 @@ export const BatchImportProducts = ({ isCreating, triggerClassName }) => {
       confirmation: isCreating ? "con errores o ya" : "no",
       color: isCreating ? "green" : "blue",
       onSubmit: handleBatchAction,
-      processData: (formattedProduct, existingIds, downloadProducts, importProducts, productCounts) => {
-        const productId = formattedProduct.id.toUpperCase();
-        if (productCounts[productId] > 1) {
-          downloadProducts.push({ ...formattedProduct, msg: "Este producto se encuentra duplicado" });
-        } else if (existingIds[productId] && !isCreating) {
-          importProducts.push(formattedProduct);
-        } else if (!existingIds[productId] && isCreating) {
-          importProducts.push(formattedProduct);
-        } else {
-          const msg = isCreating ? "Este producto ya existe" : "Este producto no existe";
-          downloadProducts.push({ ...formattedProduct, msg });
-        }
-      },
       isButtonDisabled: (isPending) => {
         return !watchProducts.length || isLoading || isPending;
       }
     };
   }, [isCreating, watchProducts, isLoading, handleBatchAction]);
 
-  const handleBeforeOpenFile = useCallback(async () => {
-    await refetchProducts({ throwOnError: true });
-  }, [refetchProducts]);
-
   const handleModalClose = () => {
+    if (!fileValidation.current) setOpen(false);
+  };
+
+  const handleBeforeRead = () => {
+    fileValidation.current?.abort();
+    const validation = new AbortController();
+    fileValidation.current = validation;
+    existingProducts.current = null;
+    reset({ importProducts: [] });
+    setImportedProductsCount(0);
+    setDownloadProducts([]);
+    setShowConfirmationModal(false);
+    setIsValidatingFile(true);
+    return validation;
+  };
+
+  const finishFileValidation = () => {
+    fileValidation.current = null;
+    setIsValidatingFile(false);
+  };
+
+  const handleImportError = (error) => {
+    existingProducts.current = null;
     setOpen(false);
+    toast.error(`${error?.message || "No se pudo procesar el archivo."} Volvé a seleccionarlo para reintentar.`);
   };
 
-  const handleBeforeRead = async () => {
-    reset();
-    return refetchBlacklist().then(result => result.data.blacklist || []);
+  const handleFileError = (error) => {
+    if (!fileValidation.current || fileValidation.current.signal.aborted) return;
+    finishFileValidation();
+    handleImportError(error);
   };
 
-  const handleFileRead = async (data, { beforeReadData }) => {
+  const handleFileRead = async (data, { beforeReadData: validation }) => {
+    if (fileValidation.current !== validation || validation.signal.aborted) return;
     try {
-      await processFile(data, products, beforeReadData);
+      await processFile(data, validation.signal);
     } catch (error) {
-      console.error("Error processing file:", error);
+      if (fileValidation.current === validation) handleFileError(error);
+    } finally {
+      if (fileValidation.current === validation && !validation.signal.aborted) finishFileValidation();
     }
   };
 
-  const processFile = async (data, updatedProducts, blacklist) => {
+  const processFile = async (data, signal) => {
     const workbook = XLSX.read(data, { type: "binary" });
     const sheetName = workbook.SheetNames[0];
     const sheet = workbook.Sheets[sheetName];
@@ -151,29 +156,36 @@ export const BatchImportProducts = ({ isCreating, triggerClassName }) => {
       };
     }
 
-    let parsedData = XLSX.utils.sheet_to_json(sheet, { header: transformedHeaders, range: 1 });
+    const parsedData = XLSX.utils.sheet_to_json(sheet, { header: transformedHeaders, range: 1 })
+      .map((product) => ({ ...product, id: product.id ? String(product.id).trim().toUpperCase() : "" }));
 
     const importProducts = [];
     const downloadProducts = [];
-    const productCounts = {};
+    const productCounts = new Map();
+    for (const { id } of parsedData) {
+      if (id) productCounts.set(id, (productCounts.get(id) ?? 0) + 1);
+    }
 
-    const updatedExistingIds = updatedProducts?.reduce((acc, product) => {
-      acc[product.id?.toUpperCase()] = product;
-      return acc;
-    }, {});
+    const { data: settings } = await refetchBlacklist({ throwOnError: true });
+    signal.throwIfAborted();
+    const blockedIds = settings?.blacklist ?? [];
+    if (!Array.isArray(blockedIds)) throw new Error("No se pudo validar la lista de productos bloqueados.");
+    const blacklist = new Set(blockedIds);
+    const idsToCheck = [...productCounts.keys()].filter((id) =>
+      !id.includes(",") && productCounts.get(id) === 1 && !blacklist.has(id),
+    );
+    const products = await fetchProductsByIds(idsToCheck, { signal });
+    signal.throwIfAborted();
+    const productsById = new Map(products.map((product) => [product.id, product]));
 
     parsedData.forEach(product => {
-      const id = product.id ? String(product.id).toUpperCase() : "Sin id";
-      productCounts[id] = (productCounts[id] || 0) + 1;
-    });
-
-    parsedData.forEach(product => {
-      const id = product.id ? String(product.id).toUpperCase() : "Sin id";
+      const { id } = product;
+      const exists = productsById.has(id);
       const hasAtLeastOneValue = product.id || product.name || product.cost || product.price;
 
       if (hasAtLeastOneValue) {
         const formattedProduct = {
-          id,
+          id: id || "Sin id",
           name: product.name,
           cost: isNaN(parseFloat(product.cost)) ? 0 : parseFloat(product.cost),
           price: isNaN(parseFloat(product.price)) ? 0 : parseFloat(product.price),
@@ -181,15 +193,15 @@ export const BatchImportProducts = ({ isCreating, triggerClassName }) => {
           comments: product.comments
         };
 
-        if (id === "Sin id") {
+        if (!id) {
           downloadProducts.push({ ...formattedProduct, msg: "Este producto no tiene id" });
-        } else if (blacklist.some(item => item === id)) {
+        } else if (id.includes(",")) {
+          downloadProducts.push({ ...formattedProduct, msg: PRODUCT_ID_COMMA_ERROR });
+        } else if (blacklist.has(id)) {
           downloadProducts.push({ ...formattedProduct, msg: "Este producto se encuentra en la lista de productos bloqueados" });
-        } else if (productCounts[id] > 1) {
+        } else if (productCounts.get(id) > 1) {
           downloadProducts.push({ ...formattedProduct, msg: "Este producto se encuentra duplicado" });
-        } else if (updatedExistingIds && updatedExistingIds[id] && !isCreating) {
-          importProducts.push(formattedProduct);
-        } else if (updatedExistingIds && !updatedExistingIds[id] && isCreating) {
+        } else if (isCreating ? !exists : exists) {
           importProducts.push(formattedProduct);
         } else {
           const msg = isCreating ? "Este producto ya existe" : "Este producto no existe";
@@ -198,6 +210,7 @@ export const BatchImportProducts = ({ isCreating, triggerClassName }) => {
       }
     });
 
+    existingProducts.current = productsById;
     setValue("importProducts", importProducts);
     setImportedProductsCount(importProducts.length);
 
@@ -265,7 +278,8 @@ export const BatchImportProducts = ({ isCreating, triggerClassName }) => {
 
         const processedProducts = e.importProducts
           .map(product => {
-            const existingProduct = existingIds[product.id.toUpperCase()];
+            const existingProduct = e.existingProducts.get(product.id);
+            if (!existingProduct) throw new Error("Volvé a validar el archivo antes de actualizar productos.");
 
             const parsedProduct = {
               ...product,
@@ -310,14 +324,15 @@ export const BatchImportProducts = ({ isCreating, triggerClassName }) => {
     },
 
     onSuccess: (response) => {
+      if (!response) return;
       if (response.statusOk) {
+        existingProducts.current = null;
         toast.success(
           `Los productos se han ${isCreating ? "creado" : "actualizado"} con éxito!`
         );
         handleModalClose();
-        refetchProducts();
       } else {
-        toast.error(`${response?.message} (${response?.error?.message})`);
+        handleImportError(response.error ?? response);
       }
 
       if (response.unprocessed?.length) {
@@ -326,9 +341,13 @@ export const BatchImportProducts = ({ isCreating, triggerClassName }) => {
         setUnprocessedProductsCount(response.unprocessed?.length);
       }
     },
+    onError: handleImportError,
   });
 
-  const onSubmitForm = handleSubmit(mutate);
+  const onSubmitForm = handleSubmit((data) => {
+    if (!existingProducts.current || fileValidation.current || isPending || !data.importProducts?.length) return;
+    mutate({ ...data, existingProducts: existingProducts.current });
+  });
 
   const deleteProduct = useCallback((index) => {
     const products = [...watchProducts];
@@ -420,10 +439,9 @@ export const BatchImportProducts = ({ isCreating, triggerClassName }) => {
         onClose={handleModalClose}
         onOpen={() => setOpen(true)}
         triggerClassName={triggerClassName}
-        onBeforeOpenFile={handleBeforeOpenFile}
         onBeforeRead={handleBeforeRead}
         onFileRead={handleFileRead}
-        onFileError={(error) => console.error("Error al cargar los datos necesarios:", error)}
+        onFileError={handleFileError}
         methods={methods}
         formRef={formRef}
         inputRef={inputRef}
@@ -435,8 +453,8 @@ export const BatchImportProducts = ({ isCreating, triggerClassName }) => {
         importSettings={importSettings}
         importedRowsCount={importedProductsCount}
         isLoading={isLoading}
-        setIsLoading={setIsLoading}
-        loadingRows={loadingProducts}
+        setIsLoading={setIsReadingFile}
+        disabled={isLoading || isPending}
         isPending={isPending}
         onSubmit={onSubmitForm}
         openBeforeRead
