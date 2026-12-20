@@ -11,7 +11,7 @@ import {
 } from "./styles";
 
 const RevenueRankingList = ({ items = [], getKey, getName, getMeta }) => {
-  const maxRevenue = Math.max(1, ...items.map(({ revenue }) => revenue));
+  const maxRevenue = Math.max(1, ...items.map(({ revenue }) => Math.abs(revenue)));
 
   return (
     <RankedList>
@@ -31,7 +31,7 @@ const RevenueRankingList = ({ items = [], getKey, getName, getMeta }) => {
             </div>
             <RankedAmount>{getFormatedPrice(item.revenue)}</RankedAmount>
             <BarTrack>
-              <BarFill $width={(item.revenue / maxRevenue) * 100} />
+              {item.revenue !== 0 && <BarFill $width={(Math.abs(item.revenue) / maxRevenue) * 100} />}
             </BarTrack>
           </RankedItem>
         );

@@ -1,5 +1,6 @@
 import {
   ANALYTICS_GROUP_BY,
+  ANALYTICS_SALES_RANKING_ASSOCIATIONS,
   ANALYTICS_SALES_RANKING_DIMENSIONS,
 } from "./analytics.constants";
 import {
@@ -20,6 +21,23 @@ const defaultComparisonRange = {
 const toDay = (day) => String(day).padStart(2, "0");
 const toDate = (month, day) => `2026-${month}-${toDay(day)}`;
 
+const historicalProducts = {
+  cetol: { productId: "CECE93106", name: "Cetol Classic Brillante Natural 4 Lts.", brandId: "brand-cetol", brandName: "CETOL", supplierId: "supplier-cetol", supplierName: "CETOL" },
+  sherwin: { productId: "SHER22011", name: "Sherwin Williams Loxon Exterior 20 Lts.", brandId: "brand-sherwin", brandName: "SHERWIN", supplierId: "supplier-sherwin", supplierName: "Sherwin Williams" },
+  sinteplast: { productId: "SIN91802", name: "Pintura látex premium interior y exterior lavable blanco mate balde de 20 litros", brandId: "brand-sinteplast", brandName: "SINTEPLAST", supplierId: "supplier-sinteplast", supplierName: "Sinteplast" },
+  plavicon: { productId: "PLAV45077", name: "Plavicon Membrana Liquida Fibrada 20 Kg.", brandId: "brand-plavicon", brandName: "PLAVICON", supplierId: "supplier-plavicon", supplierName: "Plavicon" },
+  alba: { productId: "ALBA12004", name: "Alba Latex Interior Mate 20 Lts.", brandId: "brand-alba", brandName: "ALBA", supplierId: "supplier-akzo", supplierName: "Akzo Nobel" },
+  rodillo: { productId: "GEN00018", name: "Rodillo profesional microfibra alta densidad 22 cm" },
+};
+
+const currentProductAssociations = {
+  CECE93106: { brandId: "brand-plavicon", brandName: "PLAVICON", supplierId: "supplier-sherwin", supplierName: "Sherwin Williams" },
+  SHER22011: { brandId: "brand-sherwin", brandName: "SHERWIN", supplierId: "supplier-sherwin", supplierName: "Sherwin Williams" },
+  PLAV45077: { brandId: "brand-plavicon", brandName: "PLAVICON", supplierId: "supplier-plavicon", supplierName: "Plavicon" },
+  ALBA12004: { supplierId: "supplier-akzo", supplierName: "Akzo Nobel" },
+  GEN00018: { brandId: "brand-accessories", brandName: "ACCESORIOS" },
+};
+
 const COST_MODES = {
   KNOWN: "known",
   PARTIAL: "partial",
@@ -28,43 +46,46 @@ const COST_MODES = {
   MISSING: "missing",
 };
 
-const buildSaleLines = ({ revenue, marginRate, costMode = COST_MODES.KNOWN }) => {
+const buildSaleLines = ({ revenue, marginRate, product, quantity, costMode = COST_MODES.KNOWN, unknownCostLine }) => {
+  const line = { ...historicalProducts[product], quantity, revenue };
   if (costMode === COST_MODES.ZERO) {
-    return [{ revenue, cost: 0 }];
+    return [{ ...line, cost: 0 }];
   }
 
   if (costMode === COST_MODES.NULL) {
-    return [{ revenue, cost: null }];
+    return [{ ...line, cost: null }];
   }
 
   if (costMode === COST_MODES.MISSING) {
-    return [{ revenue }];
+    return [line];
   }
 
   if (costMode === COST_MODES.PARTIAL) {
-    const knownRevenue = Math.round(revenue * 0.6);
-    const unknownRevenue = revenue - knownRevenue;
+    const knownRevenue = revenue - unknownCostLine.revenue;
 
     return [
       {
+        ...line,
         revenue: knownRevenue,
         cost: Math.round(knownRevenue * (1 - marginRate)),
       },
       {
-        revenue: unknownRevenue,
+        ...historicalProducts[unknownCostLine.product],
+        quantity: unknownCostLine.quantity,
+        revenue: unknownCostLine.revenue,
         cost: null,
       },
     ];
   }
 
   return [{
-    revenue,
+    ...line,
     cost: Math.round(revenue * (1 - marginRate)),
   }];
 };
 
 const buildSalesRecords = (month, entries) =>
-  entries.map(([day, revenue, salesCount, marginRate, options = {}], index) => ({
+  entries.map(([day, revenue, salesCount, marginRate, product, quantity, options = {}], index) => ({
     saleId: `sale-2026-${month}-${toDay(day)}-${index}`,
     confirmedAt: toDate(month, day),
     periodStart: toDate(month, day),
@@ -73,7 +94,10 @@ const buildSalesRecords = (month, entries) =>
     lines: buildSaleLines({
       revenue,
       marginRate,
+      product,
+      quantity,
       costMode: options.costMode,
+      unknownCostLine: options.unknownCostLine,
     }),
     ...(options.cancelledAt ? {
       cancelledAt: options.cancelledAt,
@@ -83,74 +107,79 @@ const buildSalesRecords = (month, entries) =>
 
 const salesRecords = [
   ...buildSalesRecords("05", [
-    [3, 132000, 7, 0.24],
-    [13, 185000, 9, 0.27],
-    [14, 221000, 11, 0.28],
-    [19, 174000, 8, 0.25],
-    [24, 296000, 13, 0.29],
-    [29, 244000, 10, 0.26],
+    [3, 132000, 7, 0.24, "cetol", 8],
+    [13, 185000, 9, 0.27, "sherwin", 5],
+    [14, 221000, 11, 0.28, "sinteplast", 7],
+    [19, 174000, 8, 0.25, "rodillo", 29],
+    [24, 296000, 13, 0.29, "plavicon", 11],
+    [29, 244000, 10, 0.26, "alba", 12],
   ]),
   ...buildSalesRecords("06", [
-    [2, 198000, 9, 0.26],
-    [5, 226000, 11, 0.27],
-    [11, 317000, 15, 0.29],
-    [16, 284000, 13, 0.28],
-    [20, 351000, 16, 0.30],
-    [25, 269000, 12, 0.27],
-    [28, 308000, 14, 0.28],
+    [2, 198000, 9, 0.26, "cetol", 10],
+    [5, 226000, 11, 0.27, "sherwin", 8],
+    [11, 317000, 15, 0.29, "sinteplast", 12],
+    [16, 284000, 13, 0.28, "rodillo", 38],
+    [20, 351000, 16, 0.30, "cetol", 15],
+    [25, 269000, 12, 0.27, "plavicon", 13],
+    [28, 308000, 14, 0.28, "alba", 11],
   ]),
   ...buildSalesRecords("07", [
-    [1, 228000, 10, 0.27],
-    [3, 251000, 12, 0.28],
-    [5, 306000, 14, 0.29],
-    [8, 318000, 15, 0.28],
-    [10, 337000, 16, 0.30],
-    [13, 348000, 16, 0.27],
-    [14, 362000, 17, 0.29],
-    [16, 341000, 15, 0.30],
-    [20, 347000, 16, 0.28],
-    [21, 388000, 18, 0.30],
-    [22, 413000, 19, 0.29],
-    [24, 326000, 15, 0.28],
-    [26, 305000, 14, 0.27],
-    [27, 343000, 16, 0.29],
-    [28, 391000, 18, 0.30],
-    [29, 442000, 20, 0.31],
-    [30, 387000, 18, 0.29],
-    [31, 336000, 16, 0.28],
+    [1, 228000, 10, 0.27, "cetol", 10],
+    [3, 251000, 12, 0.28, "sherwin", 8],
+    [5, 306000, 14, 0.29, "rodillo", 41],
+    [8, 318000, 15, 0.28, "plavicon", 12],
+    [10, 337000, 16, 0.30, "cetol", 16],
+    [13, 348000, 16, 0.27, "sinteplast", 11],
+    [14, 362000, 17, 0.29, "alba", 14],
+    [16, 341000, 15, 0.30, "sherwin", 13],
+    [20, 347000, 16, 0.28, "rodillo", 45],
+    [21, 388000, 18, 0.30, "cetol", 18],
+    [22, 413000, 19, 0.29, "plavicon", 17],
+    [24, 326000, 15, 0.28, "alba", 15],
+    [26, 305000, 14, 0.27, "sinteplast", 12],
+    [27, 343000, 16, 0.29, "sherwin", 11],
+    [28, 391000, 18, 0.30, "cetol", 17],
+    [29, 442000, 20, 0.31, "plavicon", 15],
+    [30, 387000, 18, 0.29, "rodillo", 49],
+    [31, 336000, 16, 0.28, "alba", 13],
   ]),
   ...buildSalesRecords("08", [
-    [1, 250000, 12, 0.29],
-    [2, 272000, 13, 0.28],
-    [4, 309000, 14, 0.30],
-    [5, 336000, 16, 0.29],
-    [7, 266000, 12, 0.28],
-    [8, 352000, 16, 0.30],
-    [9, 371000, 17, 0.31],
-    [10, 318000, 15, 0.29],
-    [13, 396000, 18, 0.31],
-    [14, 418000, 19, 0.30],
-    [15, 365000, 17, 0.29],
-    [16, 338000, 15, 0.28],
-    [19, 301000, 14, 0.29],
-    [20, 389000, 18, 0.30, { cancelledAt: "2026-09-05" }],
-    [21, 426000, 20, 0.31],
-    [22, 455000, 21, 0.30],
-    [25, 298000, 13, 0.28],
-    [26, 332000, 15, 0.29],
-    [27, 381000, 17, 0.30],
-    [28, 447000, 20, 0.31],
-    [29, 493000, 22, 0.32],
-    [30, 421000, 19, 0.30],
-    [31, 365000, 17, 0.29],
+    [1, 250000, 12, 0.29, "cetol", 13],
+    [2, 272000, 13, 0.28, "sherwin", 9],
+    [4, 309000, 14, 0.30, "sinteplast", 12],
+    [5, 336000, 16, 0.29, "rodillo", 42],
+    [7, 266000, 12, 0.28, "alba", 11],
+    [8, 352000, 16, 0.30, "plavicon", 16],
+    [9, 371000, 17, 0.31, "cetol", 19],
+    [10, 318000, 15, 0.29, "sherwin", 12],
+    [13, 396000, 18, 0.31, "sinteplast", 16],
+    [14, 418000, 19, 0.30, "rodillo", 57],
+    [15, 365000, 17, 0.29, "alba", 13],
+    [16, 338000, 15, 0.28, "plavicon", 11],
+    [19, 301000, 14, 0.29, "sherwin", 10],
+    [20, 389000, 18, 0.30, "cetol", 19, { cancelledAt: "2026-09-05" }],
+    [21, 426000, 20, 0.31, "cetol", 21],
+    [22, 455000, 21, 0.30, "plavicon", 19],
+    [25, 298000, 13, 0.28, "alba", 12],
+    [26, 332000, 15, 0.29, "sinteplast", 14],
+    [27, 381000, 17, 0.30, "sherwin", 13],
+    [28, 447000, 20, 0.31, "rodillo", 62],
+    [29, 493000, 22, 0.32, "cetol", 25],
+    [30, 421000, 19, 0.30, "plavicon", 15],
+    [31, 365000, 17, 0.29, "sinteplast", 13],
   ]),
   ...buildSalesRecords("09", [
-    [10, 120000, 6, 0.30, { costMode: COST_MODES.PARTIAL }],
-    [12, 50000, 2, 1, { costMode: COST_MODES.ZERO }],
+    [10, 120000, 6, 0.30, "sherwin", 3, {
+      costMode: COST_MODES.PARTIAL,
+      cancelledAt: "2026-10-05",
+      unknownCostLine: { product: "rodillo", quantity: 8, revenue: 48000 },
+    }],
+    [12, 50000, 2, 1, "cetol", 2, { costMode: COST_MODES.ZERO }],
   ]),
   ...buildSalesRecords("10", [
-    [1, 90000, 4, 0.30, { costMode: COST_MODES.NULL }],
-    [2, 70000, 3, 0.30, { costMode: COST_MODES.MISSING }],
+    [1, 90000, 4, 0.30, "sinteplast", 5, { costMode: COST_MODES.NULL }],
+    [2, 70000, 3, 0.30, "rodillo", 12, { costMode: COST_MODES.MISSING, cancelledAt: "2026-10-06" }],
+    [8, 100000, 1, 0.30, "alba", 4, { cancelledAt: "2026-10-08" }],
   ]),
 ].sort((a, b) => a.confirmedAt.localeCompare(b.confirmedAt));
 
@@ -240,52 +269,15 @@ const expenseRecords = [
   createExpenseRecord({ createdAt: "2026-08-29", name: "Seguro integral del local", amount: 49000, payments: [["2026-09-03", 49000]], primaryCategory: EXPENSE_CATEGORIES.RENT, categories: [EXPENSE_CATEGORIES.RENT] }),
   createExpenseRecord({ createdAt: "2026-08-30", name: "Alquiler deposito auxiliar", amount: 203000, payments: [["2026-08-31", 36000]], cancelledAt: "2026-09-05", primaryCategory: EXPENSE_CATEGORIES.RENT, categories: [EXPENSE_CATEGORIES.RENT] }),
   createExpenseRecord({ createdAt: "2026-09-10", name: "Reparacion menor de mostrador", amount: 58000, payments: [["2026-09-11", 12000], ["2026-09-12", 16000]], primaryCategory: EXPENSE_CATEGORIES.MAINTENANCE, categories: [EXPENSE_CATEGORIES.MAINTENANCE] }),
+  createExpenseRecord({ createdAt: "2026-11-01", name: "Insumos sin pagar", amount: 10000, primaryCategory: EXPENSE_CATEGORIES.OPERATIONS }),
+  createExpenseRecord({ createdAt: "2026-11-02", name: "Servicio con pago parcial", amount: 20000, payments: [["2026-11-04", 5000]], primaryCategory: EXPENSE_CATEGORIES.SERVICES }),
+  createExpenseRecord({ createdAt: "2026-11-03", name: "Flete pagado", amount: 30000, payments: [["2026-11-04", 30000]], primaryCategory: EXPENSE_CATEGORIES.LOGISTICS }),
+  createExpenseRecord({ createdAt: "2026-11-10", name: "Mantenimiento anulado sin pagos", amount: 40000, cancelledAt: "2026-11-20", primaryCategory: EXPENSE_CATEGORIES.MAINTENANCE }),
+  createExpenseRecord({ createdAt: "2026-11-11", name: "Alquiler anulado con pago parcial", amount: 50000, payments: [["2026-11-12", 12000]], cancelledAt: "2026-11-20", primaryCategory: EXPENSE_CATEGORIES.RENT }),
+  createExpenseRecord({ createdAt: "2026-11-11", name: "Servicio anulado con pago total", amount: 60000, payments: [["2026-11-14", 60000]], cancelledAt: "2026-11-20", primaryCategory: EXPENSE_CATEGORIES.SERVICES }),
 ].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
 export const analyticsExpenseMockRecords = expenseRecords;
-
-const productCatalog = [
-  {
-    productId: "CECE93106",
-    name: "Cetol Classic Brillante Natural 4 Lts.",
-    brandName: "CETOL",
-    supplierName: "CETOL",
-    share: 0.21,
-  },
-  {
-    productId: "SHER22011",
-    name: "Sherwin Williams Loxon Exterior 20 Lts.",
-    brandName: "SHERWIN",
-    supplierName: "Sherwin Williams",
-    share: 0.19,
-  },
-  {
-    productId: "SIN91802",
-    name: "Pintura látex premium interior y exterior lavable blanco mate balde de 20 litros",
-    brandName: "SINTEPLAST",
-    supplierName: "Sinteplast",
-    share: 0.16,
-  },
-  {
-    productId: "PLAV45077",
-    name: "Plavicon Membrana Liquida Fibrada 20 Kg.",
-    brandName: "PLAVICON",
-    supplierName: "Plavicon",
-    share: 0.13,
-  },
-  {
-    productId: "ALBA12004",
-    name: "Alba Latex Interior Mate 20 Lts.",
-    brandName: "ALBA",
-    supplierName: "Akzo Nobel",
-    share: 0.11,
-  },
-  {
-    productId: "GEN00018",
-    name: "Rodillo profesional microfibra alta densidad 22 cm",
-    share: 0.07,
-  },
-];
 
 const isInRange = (date, range) => date >= range.from && date <= range.to;
 const ONE_DAY_MS = 86400000;
@@ -316,47 +308,87 @@ const getPreviousRange = (range) => {
 
 const getConfirmedSalesForRange = (range) => salesRecords.filter(({ confirmedAt }) => isInRange(confirmedAt, range));
 const getCancellationEventsForRange = (range) => salesRecords.filter(({ cancelledAt }) => cancelledAt && isInRange(cancelledAt, range));
-const getExpensesForRange = (range) => expenseRecords.filter(({ createdAt }) => isInRange(createdAt, range));
-const getExpenseCancellationEventsForRange = (range) => expenseRecords.filter(({ cancelledAt }) => cancelledAt && isInRange(cancelledAt, range));
+const getExpensesForRange = (range, records = expenseRecords) => records.filter(({ createdAt }) => isInRange(createdAt, range));
+const getExpenseCancellationEventsForRange = (range, records = expenseRecords) => records.filter(({ cancelledAt }) => cancelledAt && isInRange(cancelledAt, range));
 const getExpensePrimaryCategory = (item) => item.primaryCategory?.name ?? "Sin categoría principal";
 const getPaidAmountAtCutoff = (item, cutoffDate) =>
   sum(getExpensePayments(item).filter(({ date }) => date <= cutoffDate), "amount");
-const getExpenseStateAtCutoff = (item, cutoffDate) => {
+const getExpenseStateAtCutoff = (item, cutoffDate, paidAtCutoff) => {
   if (item.cancelledAt && item.cancelledAt <= cutoffDate) return EXPENSE_STATES.CANCELLED;
-  return getPaidAmountAtCutoff(item, cutoffDate) >= item.amount
-    ? EXPENSE_STATES.PAID
-    : EXPENSE_STATES.PENDING;
+  return paidAtCutoff >= item.amount ? EXPENSE_STATES.PAID : EXPENSE_STATES.PENDING;
 };
 const expenseStateLabels = {
   [EXPENSE_STATES.CANCELLED]: "Anulado",
   [EXPENSE_STATES.PAID]: "Pagado",
   [EXPENSE_STATES.PENDING]: "Pendiente",
 };
-const mapExpenseDetail = (item, range) => {
-  const paidAmount = getPaidAmountAtCutoff(item, range.to);
-  const state = getExpenseStateAtCutoff(item, range.to);
+const mapExpenseRegistrationDetail = (item, cutoffDate) => {
+  const paidAtCutoff = getPaidAmountAtCutoff(item, cutoffDate);
+  const state = getExpenseStateAtCutoff(item, cutoffDate, paidAtCutoff);
 
   return {
-    id: `${item.createdAt}_${getExpensePrimaryCategory(item)}_${item.name}`,
+    id: item.id,
+    category: getExpensePrimaryCategory(item),
     name: item.name,
     date: item.createdAt,
+    eventLabel: "Alta",
     amount: item.amount,
-    paidAmount,
-    pendingAmount: Math.max(item.amount - paidAmount, 0),
+    paidAmount: 0,
+    pendingAmount: state === EXPENSE_STATES.PENDING ? Math.max(item.amount - paidAtCutoff, 0) : 0,
     state,
     stateLabel: expenseStateLabels[state],
   };
 };
 const mapExpenseCancellationDetail = (item) => ({
-  id: `${item.cancelledAt}_${getExpensePrimaryCategory(item)}_${item.name}_cancelled`,
+  id: `${item.id}_cancelled`,
+  category: getExpensePrimaryCategory(item),
   name: item.name,
   date: item.cancelledAt,
+  eventLabel: "Anulación",
   amount: -item.amount,
   paidAmount: 0,
   pendingAmount: 0,
   state: EXPENSE_STATES.CANCELLED,
   stateLabel: expenseStateLabels[EXPENSE_STATES.CANCELLED],
 });
+
+const getExpenseActivity = (range, records = expenseRecords) => {
+  const registered = getExpensesForRange(range, records).map((item) => mapExpenseRegistrationDetail(item, range.to));
+  const cancellations = getExpenseCancellationEventsForRange(range, records).map(mapExpenseCancellationDetail);
+  const payments = records.flatMap((item) => {
+    const paymentsInRange = getExpensePayments(item).filter(({ date }) => isInRange(date, range));
+    if (!paymentsInRange.length) return [];
+
+    const state = getExpenseStateAtCutoff(item, range.to, getPaidAmountAtCutoff(item, range.to));
+    return paymentsInRange.map((payment) => ({
+      id: `${item.id}_${payment.id}`,
+      category: getExpensePrimaryCategory(item),
+      name: item.name,
+      date: payment.date,
+      eventLabel: "Pago",
+      amount: 0,
+      paidAmount: payment.amount,
+      pendingAmount: 0,
+      state,
+      stateLabel: expenseStateLabels[state],
+    }));
+  });
+
+  return [...registered, ...cancellations, ...payments];
+};
+
+const summarizeExpenseActivity = (items) => {
+  const registeredAmount = sum(items.filter(({ eventLabel }) => eventLabel === "Alta"), "amount");
+  const cancellationsAmount = 0 - sum(items.filter(({ eventLabel }) => eventLabel === "Anulación"), "amount");
+  return {
+    registeredAmount,
+    cancellationsAmount,
+    netExpense: registeredAmount - cancellationsAmount,
+    paidAmount: sum(items, "paidAmount"),
+    cancelledExpensesPaidAmount: sum(items.filter(({ state }) => state === EXPENSE_STATES.CANCELLED), "paidAmount"),
+    pendingAmount: sum(items, "pendingAmount"),
+  };
+};
 const buildDayBucket = ({ periodStart, netSales, salesCount, grossProfit }) => ({
   periodEnd: periodStart,
   periodLabel: periodStart,
@@ -491,25 +523,38 @@ const buildEmptyGroupedSalesBuckets = (range, groupBy) =>
 const sum = (items, field) => items.reduce((total, item) => total + Number(item[field] ?? 0), 0);
 const isKnownCost = (line) => line.cost !== null && line.cost !== undefined;
 const changePct = (value, previousValue) => {
-  if (!previousValue) return value ? 100 : 0;
+  if (!Number.isFinite(value) || !Number.isFinite(previousValue) || previousValue === 0) return null;
   return Number((((value - previousValue) / previousValue) * 100).toFixed(2));
 };
 
-const summarizeMargin = (confirmedSales) =>
-  confirmedSales.reduce((result, sale) => {
+const getAverageTicket = (amount, salesCount) => salesCount > 0 ? Number((amount / salesCount).toFixed(2)) : null;
+
+const buildTicketMetric = (value, previousValue) => ({
+  value,
+  previousValue,
+  isAvailable: value !== null,
+  changePct: changePct(value, previousValue),
+});
+
+const summarizeMargin = (sales) =>
+  sales.reduce((result, sale) => {
     sale.lines.forEach((line) => {
       if (!isKnownCost(line)) {
-        result.revenueWithoutKnownCost += line.revenue;
+        result.revenueWithoutKnownCost += Math.abs(line.revenue);
         return;
       }
 
-      result.revenueWithKnownCost += line.revenue;
+      result.hasKnownCost = true;
+      result.revenueWithKnownCost += Math.abs(line.revenue);
+      result.knownCostRevenue += line.revenue;
       result.grossProfit += line.revenue - line.cost;
     });
 
     return result;
   }, {
     grossProfit: 0,
+    hasKnownCost: false,
+    knownCostRevenue: 0,
     revenueWithKnownCost: 0,
     revenueWithoutKnownCost: 0,
   });
@@ -524,31 +569,36 @@ const buildMarginCoverage = ({ revenueWithKnownCost, revenueWithoutKnownCost }) 
   };
 };
 
-const getMarginTooltip = (coverage) => {
-  if (coverage.percentage === 0) {
+const getMarginTooltip = (coverage, hasKnownCost) => {
+  if (!hasKnownCost) {
     return "No hay costos informados para calcular el margen de este período.";
   }
 
-  if (coverage.percentage < 100) {
-    return `El margen fue calculado sobre el ${coverage.percentage}% de las ventas que tienen costo informado.`;
+  if (coverage.revenueWithoutKnownCost > 0) {
+    return `El margen fue calculado sobre el ${coverage.percentage}% del volumen de confirmaciones y anulaciones que tiene costo informado.`;
   }
 
   return null;
 };
 
-const buildMarginMetric = ({ value, previousValue, coverage, isPercentagePoints = false }) => {
-  const hasKnownCost = coverage.revenueWithKnownCost > 0;
-  const marginTooltip = getMarginTooltip(coverage);
+const buildMarginMetric = ({ value, previousValue, coverage, hasKnownCost, isPercentagePoints = false }) => {
+  const isAvailable = Number.isFinite(value);
+  const currentValue = isAvailable ? value : null;
+  const marginTooltip = getMarginTooltip(coverage, hasKnownCost);
 
   return {
-    value: hasKnownCost ? value : null,
-    previousValue: hasKnownCost ? previousValue : null,
-    isAvailable: hasKnownCost,
+    value: currentValue,
+    previousValue: isAvailable ? previousValue : null,
+    isAvailable,
     marginCoverage: coverage,
-    ...(marginTooltip ? { tooltip: marginTooltip, hasWarning: coverage.percentage > 0 } : {}),
+    ...(marginTooltip ? { tooltip: marginTooltip, hasWarning: hasKnownCost && coverage.revenueWithoutKnownCost > 0 } : {}),
     ...(isPercentagePoints
-      ? { changePercentagePoints: hasKnownCost ? Number((value - previousValue).toFixed(2)) : 0 }
-      : { changePct: hasKnownCost ? changePct(value, previousValue) : 0 }),
+      ? {
+        changePercentagePoints: Number.isFinite(currentValue) && Number.isFinite(previousValue)
+          ? Number((currentValue - previousValue).toFixed(2))
+          : null,
+      }
+      : { changePct: changePct(currentValue, previousValue) }),
   };
 };
 
@@ -559,48 +609,46 @@ const summarizeSales = (range) => {
   const cancellationsRevenue = sum(cancellationEvents, "cancelledRevenue");
   const netSales = confirmedRevenue - cancellationsRevenue;
   const salesCount = sum(confirmedSales, "salesCount");
-  const margin = summarizeMargin(confirmedSales);
-  const marginCoverage = buildMarginCoverage(margin);
+  const confirmedMargin = summarizeMargin(confirmedSales);
+  const cancelledMargin = summarizeMargin(cancellationEvents);
+  const hasKnownCost = confirmedMargin.hasKnownCost || cancelledMargin.hasKnownCost;
+  const adjustedRevenue = confirmedMargin.knownCostRevenue - cancelledMargin.knownCostRevenue;
+  const grossProfit = confirmedMargin.grossProfit - cancelledMargin.grossProfit;
+  const marginCoverage = buildMarginCoverage({
+    revenueWithKnownCost: confirmedMargin.revenueWithKnownCost + cancelledMargin.revenueWithKnownCost,
+    revenueWithoutKnownCost: confirmedMargin.revenueWithoutKnownCost + cancelledMargin.revenueWithoutKnownCost,
+  });
 
   return {
     confirmedRevenue,
     cancellationsRevenue,
     netSales,
     salesCount,
-    averageTicket: salesCount ? Number((netSales / salesCount).toFixed(2)) : 0,
-    grossProfit: marginCoverage.revenueWithKnownCost ? margin.grossProfit : null,
-    grossMargin: marginCoverage.revenueWithKnownCost
-      ? Number(((margin.grossProfit / marginCoverage.revenueWithKnownCost) * 100).toFixed(2))
+    confirmedAverageTicket: getAverageTicket(confirmedRevenue, salesCount),
+    averageTicket: getAverageTicket(netSales, salesCount),
+    grossProfit: hasKnownCost ? grossProfit : null,
+    grossMargin: adjustedRevenue > 0
+      ? Number(((grossProfit / adjustedRevenue) * 100).toFixed(2))
       : null,
     marginCoverage,
   };
 };
 
-const summarizeExpenses = (range) => {
-  const registeredExpenses = getExpensesForRange(range);
-  const cancellationEvents = getExpenseCancellationEventsForRange(range);
-  const registeredAmount = sum(registeredExpenses, "amount");
-  const cancellationsAmount = sum(cancellationEvents, "amount");
-  const netExpense = registeredAmount - cancellationsAmount;
-  const paidAmount = registeredExpenses.reduce((total, item) =>
-    total + getPaidAmountAtCutoff(item, range.to), 0);
-  const pendingAmount = registeredExpenses.reduce((total, item) =>
-    total + Math.max(item.amount - getPaidAmountAtCutoff(item, range.to), 0), 0);
-
+const summarizeExpenseMovements = (range) => {
+  const registeredAmount = sum(getExpensesForRange(range), "amount");
+  const cancellationsAmount = sum(getExpenseCancellationEventsForRange(range), "amount");
   return {
     registeredAmount,
     cancellationsAmount,
-    netExpense,
-    paidAmount,
-    pendingAmount,
+    netExpense: registeredAmount - cancellationsAmount,
   };
 };
 
 export const buildMockOverview = ({ range = defaultRange, comparisonRange = getPreviousRange(range) }) => {
   const currentSales = summarizeSales(range);
   const previousSales = summarizeSales(comparisonRange);
-  const expenses = summarizeExpenses(range);
-  const previousExpenses = summarizeExpenses(comparisonRange);
+  const expenses = summarizeExpenseMovements(range);
+  const previousExpenses = summarizeExpenseMovements(comparisonRange);
 
   return {
     range,
@@ -616,16 +664,14 @@ export const buildMockOverview = ({ range = defaultRange, comparisonRange = getP
         previousValue: previousSales.salesCount,
         changePct: changePct(currentSales.salesCount, previousSales.salesCount),
       },
-      averageTicket: {
-        value: currentSales.averageTicket,
-        previousValue: previousSales.averageTicket,
-        changePct: changePct(currentSales.averageTicket, previousSales.averageTicket),
-      },
+      confirmedAverageTicket: buildTicketMetric(currentSales.confirmedAverageTicket, previousSales.confirmedAverageTicket),
+      averageTicket: buildTicketMetric(currentSales.averageTicket, previousSales.averageTicket),
       grossProfit: {
         ...buildMarginMetric({
           value: currentSales.grossProfit,
           previousValue: previousSales.grossProfit,
           coverage: currentSales.marginCoverage,
+          hasKnownCost: currentSales.grossProfit !== null,
         }),
       },
       grossMargin: {
@@ -633,6 +679,7 @@ export const buildMockOverview = ({ range = defaultRange, comparisonRange = getP
           value: currentSales.grossMargin,
           previousValue: previousSales.grossMargin,
           coverage: currentSales.marginCoverage,
+          hasKnownCost: currentSales.grossProfit !== null,
           isPercentagePoints: true,
         }),
       },
@@ -700,64 +747,82 @@ export const buildEmptyMockSalesTimeseries = ({ range = defaultRange, groupBy } 
   };
 };
 
-const buildProductRevenueItems = (range) => {
-  const totalRevenue = sum(getConfirmedSalesForRange(range), "revenue");
+const getRankingLines = (range, deductCancellations) => {
+  const lines = getConfirmedSalesForRange(range).flatMap(({ lines }) => lines);
+  if (!deductCancellations) return lines;
 
-  return totalRevenue
-    ? productCatalog.map((product, index) => ({
-      productId: product.productId,
-      name: product.name,
-      brandName: product.brandName ?? "Sin marca",
-      supplierName: product.supplierName ?? "Sin proveedor",
-      revenue: Math.round(totalRevenue * product.share),
-      commercialQuantity: Math.max(1, Math.round((totalRevenue * product.share) / (18000 + (index * 1800)))),
-    }))
-    : [];
+  return [...lines, ...getCancellationEventsForRange(range).flatMap(({ lines }) =>
+    lines.map((line) => ({ ...line, revenue: -line.revenue, quantity: -line.quantity }))
+  )];
 };
 
-const aggregateRankingBy = (items, key, fallbackLabel) => {
-  const byName = items.reduce((result, item) => {
-    const name = item[key] || fallbackLabel;
-    result[name] = (result[name] ?? 0) + item.revenue;
-    return result;
-  }, {});
-
-  return Object.entries(byName)
-    .map(([name, revenue]) => ({
-      id: name,
-      name,
-      revenue,
-    }))
-    .sort((a, b) => b.revenue - a.revenue);
+const aggregateProducts = (lines) => {
+  const products = new Map();
+  for (const line of lines) {
+    const item = products.get(line.productId) ?? {
+      productId: line.productId,
+      name: line.name,
+      brandName: line.brandName || "Sin marca",
+      supplierName: line.supplierName || "Sin proveedor",
+      revenue: 0,
+      commercialQuantity: 0,
+    };
+    item.revenue += line.revenue;
+    item.commercialQuantity += line.quantity;
+    products.set(line.productId, item);
+  }
+  return Array.from(products.values());
 };
 
-export const buildMockProducts = ({ range = defaultRange, sortBy = "revenue" } = {}) => {
-  const items = buildProductRevenueItems(range);
-
-  return {
-    range,
-    sortBy,
-    items: items.sort((a, b) => b.revenue - a.revenue),
-  };
+const aggregateRankingBy = (lines, { idKey, nameKey, fallbackLabel, association }) => {
+  const useCurrent = association === ANALYTICS_SALES_RANKING_ASSOCIATIONS.CURRENT;
+  const byAssociation = new Map();
+  for (const line of lines) {
+    const snapshot = useCurrent ? currentProductAssociations[line.productId] : line;
+    const name = snapshot?.[nameKey] || snapshot?.[idKey] || (useCurrent ? "Sin asociación actual" : fallbackLabel);
+    const id = snapshot?.[idKey] || name;
+    const item = byAssociation.get(id) ?? { id, name, revenue: 0 };
+    item.revenue += line.revenue;
+    byAssociation.set(id, item);
+  }
+  return Array.from(byAssociation.values());
 };
 
-export const buildMockSalesRanking = ({ range = defaultRange, dimension = ANALYTICS_SALES_RANKING_DIMENSIONS.PRODUCTS } = {}) => {
-  const productItems = buildProductRevenueItems(range).sort((a, b) => b.revenue - a.revenue);
+export const buildMockSalesRanking = ({
+  range = defaultRange,
+  dimension = ANALYTICS_SALES_RANKING_DIMENSIONS.PRODUCTS,
+  deductCancellations = true,
+  association = ANALYTICS_SALES_RANKING_ASSOCIATIONS.HISTORICAL,
+} = {}) => {
+  const lines = getRankingLines(range, deductCancellations);
   const dimensionBuilders = {
-    [ANALYTICS_SALES_RANKING_DIMENSIONS.PRODUCTS]: () => productItems,
-    [ANALYTICS_SALES_RANKING_DIMENSIONS.BRANDS]: () => aggregateRankingBy(productItems, "brandName", "Sin marca"),
-    [ANALYTICS_SALES_RANKING_DIMENSIONS.SUPPLIERS]: () => aggregateRankingBy(productItems, "supplierName", "Sin proveedor"),
+    [ANALYTICS_SALES_RANKING_DIMENSIONS.PRODUCTS]: () => aggregateProducts(lines),
+    [ANALYTICS_SALES_RANKING_DIMENSIONS.BRANDS]: () => aggregateRankingBy(lines, {
+      idKey: "brandId", nameKey: "brandName", fallbackLabel: "Sin marca", association,
+    }),
+    [ANALYTICS_SALES_RANKING_DIMENSIONS.SUPPLIERS]: () => aggregateRankingBy(lines, {
+      idKey: "supplierId", nameKey: "supplierName", fallbackLabel: "Sin proveedor", association,
+    }),
   };
 
   return {
     range,
     dimension,
-    items: (dimensionBuilders[dimension] ?? dimensionBuilders[ANALYTICS_SALES_RANKING_DIMENSIONS.PRODUCTS])(),
+    deductCancellations,
+    association,
+    items: (dimensionBuilders[dimension] ?? dimensionBuilders[ANALYTICS_SALES_RANKING_DIMENSIONS.PRODUCTS])()
+      .sort((a, b) => b.revenue - a.revenue),
   };
 };
 
+export const buildMockProducts = ({ range = defaultRange, sortBy = "revenue" } = {}) => ({
+  range,
+  sortBy,
+  items: buildMockSalesRanking({ range, deductCancellations: true }).items,
+});
+
 const buildExpenseDayBucket = (periodStart) => {
-  const summary = summarizeExpenses({ from: periodStart, to: periodStart });
+  const summary = summarizeExpenseMovements({ from: periodStart, to: periodStart });
 
   return {
     periodEnd: periodStart,
@@ -806,39 +871,27 @@ const buildExpenseTimeseries = ({ range, groupBy }) => {
 };
 
 export const buildMockExpenses = ({ range = defaultRange } = {}) => {
-  const records = getExpensesForRange(range);
-  const cancellations = getExpenseCancellationEventsForRange(range);
   const previousRange = getPreviousRange(range);
-  const currentSummary = summarizeExpenses(range);
-  const previousSummary = summarizeExpenses(previousRange);
-  const categoriesByName = records.reduce((result, item) => {
-    const category = getExpensePrimaryCategory(item);
-    result[category] = (result[category] ?? 0) + item.amount;
-    return result;
-  }, {});
+  const items = getExpenseActivity(range);
+  const currentSummary = summarizeExpenseActivity(items);
+  const previousSummary = summarizeExpenseActivity(getExpenseActivity(previousRange));
+  const categoryNames = new Set(items.map(({ category }) => category));
 
-  cancellations.forEach((item) => {
-    const category = getExpensePrimaryCategory(item);
-    categoriesByName[category] = (categoriesByName[category] ?? 0) - item.amount;
-  });
-
-  const categories = Object.entries(categoriesByName)
-    .map(([name, amount]) => ({
+  const categories = Array.from(categoryNames, (name) => {
+    const summary = summarizeExpenseActivity(items.filter(({ category }) => category === name));
+    return {
       name,
-      amount,
-      sharePct: currentSummary.netExpense ? Number(((amount / currentSummary.netExpense) * 100).toFixed(2)) : 0,
-    }))
-    .sort((a, b) => b.amount - a.amount);
+      ...summary,
+      amount: summary.netExpense,
+      sharePct: currentSummary.netExpense ? Number(((summary.netExpense / currentSummary.netExpense) * 100).toFixed(2)) : 0,
+    };
+  }).sort((a, b) => b.amount - a.amount);
 
   return {
     range,
     previousRange,
     total: currentSummary.netExpense,
-    registeredAmount: currentSummary.registeredAmount,
-    cancellationsAmount: currentSummary.cancellationsAmount,
-    netExpense: currentSummary.netExpense,
-    paidAmount: currentSummary.paidAmount,
-    pendingAmount: currentSummary.pendingAmount,
+    ...currentSummary,
     kpis: {
       netExpense: {
         value: currentSummary.netExpense,
@@ -868,25 +921,19 @@ export const buildMockExpenses = ({ range = defaultRange } = {}) => {
 };
 
 export const buildMockExpenseCategoryDetails = ({ category, range = defaultRange } = {}) => {
-  const registeredItems = category
-    ? getExpensesForRange(range)
-      .filter((item) => getExpensePrimaryCategory(item) === category)
-      .map((item) => mapExpenseDetail(item, range))
+  const items = category
+    ? getExpenseActivity(range, expenseRecords.filter((item) => getExpensePrimaryCategory(item) === category))
+      .sort((a, b) => a.date.localeCompare(b.date))
     : [];
-  const cancellationItems = category
-    ? getExpenseCancellationEventsForRange(range)
-      .filter((item) => getExpensePrimaryCategory(item) === category)
-      .map(mapExpenseCancellationDetail)
-    : [];
-  const items = [...registeredItems, ...cancellationItems]
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const { netExpense, paidAmount, cancelledExpensesPaidAmount, pendingAmount } = summarizeExpenseActivity(items);
 
   return {
     category,
     range,
-    total: sum(items, "amount"),
-    paidAmount: sum(items, "paidAmount"),
-    pendingAmount: sum(items, "pendingAmount"),
+    total: netExpense,
+    paidAmount,
+    cancelledExpensesPaidAmount,
+    pendingAmount,
     items,
   };
 };
@@ -904,25 +951,26 @@ export const emptyAnalyticsMockData = {
     range: defaultRange,
     comparisonRange: defaultComparisonRange,
     kpis: {
-      netSales: { value: 0, previousValue: 0, changePct: 0 },
-      salesCount: { value: 0, previousValue: 0, changePct: 0 },
-      averageTicket: { value: 0, previousValue: 0, changePct: 0 },
+      netSales: { value: 0, previousValue: 0, changePct: null },
+      salesCount: { value: 0, previousValue: 0, changePct: null },
+      confirmedAverageTicket: buildTicketMetric(null, null),
+      averageTicket: buildTicketMetric(null, null),
       grossProfit: {
         value: null,
         previousValue: null,
-        changePct: 0,
+        changePct: null,
         isAvailable: false,
         tooltip: "No hay costos informados para calcular el margen de este período.",
       },
       grossMargin: {
         value: null,
         previousValue: null,
-        changePercentagePoints: 0,
+        changePercentagePoints: null,
         isAvailable: false,
         tooltip: "No hay costos informados para calcular el margen de este período.",
       },
-      expenses: { value: 0, previousValue: 0, changePct: 0 },
-      netExpense: { value: 0, previousValue: 0, changePct: 0 },
+      expenses: { value: 0, previousValue: 0, changePct: null },
+      netExpense: { value: 0, previousValue: 0, changePct: null },
     },
     salesComposition: {
       confirmedSales: 0,
@@ -949,6 +997,8 @@ export const emptyAnalyticsMockData = {
   salesRanking: {
     range: defaultRange,
     dimension: ANALYTICS_SALES_RANKING_DIMENSIONS.PRODUCTS,
+    deductCancellations: true,
+    association: ANALYTICS_SALES_RANKING_ASSOCIATIONS.HISTORICAL,
     items: [],
   },
   expenses: {
@@ -959,11 +1009,12 @@ export const emptyAnalyticsMockData = {
     cancellationsAmount: 0,
     netExpense: 0,
     paidAmount: 0,
+    cancelledExpensesPaidAmount: 0,
     pendingAmount: 0,
     kpis: {
-      netExpense: { value: 0, previousValue: 0, changePct: 0 },
-      paidAmount: { value: 0, previousValue: 0, changePct: 0 },
-      pendingAmount: { value: 0, previousValue: 0, changePct: 0 },
+      netExpense: { value: 0, previousValue: 0, changePct: null },
+      paidAmount: { value: 0, previousValue: 0, changePct: null },
+      pendingAmount: { value: 0, previousValue: 0, changePct: null },
     },
     composition: {
       registeredAmount: 0,

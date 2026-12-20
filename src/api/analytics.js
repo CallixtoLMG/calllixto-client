@@ -2,6 +2,7 @@ import { IN_MS } from "@/common/constants";
 import {
   ANALYTICS_MOCK_STATES,
   ANALYTICS_QUERY_KEYS,
+  ANALYTICS_SALES_RANKING_ASSOCIATIONS,
 } from "@/components/analytics/analytics.constants";
 import {
   buildEmptyMockSalesTimeseries,
@@ -73,7 +74,7 @@ const createMockAnalyticsProvider = ({ mockState = ANALYTICS_MOCK_STATES.READY }
       sortBy,
     });
   },
-  getSalesRanking: ({ range, dimension }) => {
+  getSalesRanking: ({ range, dimension, deductCancellations, association }) => {
     if (shouldThrow(mockState, ANALYTICS_MOCK_STATES.TOP_PRODUCTS_ERROR)) {
       throw new Error("No se pudo cargar el ranking de ventas.");
     }
@@ -82,8 +83,10 @@ const createMockAnalyticsProvider = ({ mockState = ANALYTICS_MOCK_STATES.READY }
       ? {
         ...emptyAnalyticsMockData.salesRanking,
         dimension,
+        deductCancellations,
+        association,
       }
-      : buildMockSalesRanking({ range, dimension });
+      : buildMockSalesRanking({ range, dimension, deductCancellations, association });
 
     return delay({
       ...source,
@@ -162,13 +165,16 @@ export const useAnalyticsTopProducts = ({ range, sortBy = "revenue", mockState }
   });
 };
 
-export const useAnalyticsSalesRanking = ({ range, dimension, mockState }) => {
+export const useAnalyticsSalesRanking = ({
+  range, dimension, deductCancellations = true,
+  association = ANALYTICS_SALES_RANKING_ASSOCIATIONS.HISTORICAL, mockState,
+}) => {
   const provider = getAnalyticsProvider({ mockState });
 
   return useAnalyticsQuery({
     mockState,
-    queryKey: [ANALYTICS_QUERY_KEYS.SALES_RANKING, range, dimension, mockState],
-    queryFn: () => provider.getSalesRanking({ range, dimension }),
+    queryKey: [ANALYTICS_QUERY_KEYS.SALES_RANKING, range, dimension, deductCancellations, association, mockState],
+    queryFn: () => provider.getSalesRanking({ range, dimension, deductCancellations, association }),
   });
 };
 

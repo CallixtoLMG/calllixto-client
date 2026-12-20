@@ -19,6 +19,8 @@ import {
   ANALYTICS_MOCK_STATES,
   ANALYTICS_PRESETS,
   ANALYTICS_PRESET_OPTIONS,
+  ANALYTICS_SALES_RANKING_ASSOCIATIONS,
+  ANALYTICS_SALES_RANKING_ASSOCIATION_OPTIONS,
   ANALYTICS_SALES_RANKING_DIMENSIONS,
   ANALYTICS_SALES_RANKING_OPTIONS,
   ANALYTICS_TAB_OPTIONS,
@@ -45,7 +47,7 @@ import {
   isValidRange,
 } from "@/components/analytics/analytics.utils";
 import { useMemo, useState } from "react";
-import { Modal, Tab, Transition } from "semantic-ui-react";
+import { Checkbox, Modal, Tab, Transition } from "semantic-ui-react";
 import Kpis from "./Kpis";
 import RevenueRankingList from "./RevenueRankingList";
 import SalesChart from "./SalesChart";
@@ -115,6 +117,7 @@ const ExpenseCategoryDetailsModal = ({ category, range, mockState, open, onClose
     enabled: open,
   });
   const modalTotal = details.data?.total ?? category?.amount ?? 0;
+  const cancelledExpensesPaidAmount = details.data?.cancelledExpensesPaidAmount ?? 0;
   const items = details.data?.items ?? [];
   const detailHeaders = useMemo(() => [
     {
@@ -128,6 +131,7 @@ const ExpenseCategoryDetailsModal = ({ category, range, mockState, open, onClose
           <OverflowWrapper maxWidth="100%" popupContent={item.name}>
             {item.name}
           </OverflowWrapper>
+          <RankedMeta>{item.eventLabel}</RankedMeta>
         </DetailNameCell>
       ),
     },
@@ -142,7 +146,7 @@ const ExpenseCategoryDetailsModal = ({ category, range, mockState, open, onClose
     {
       id: "amount",
       key: "amount",
-      title: "Total",
+      title: "Importe neto",
       width: "124px",
       align: "right",
       value: (item) => getFormatedPrice(item.amount),
@@ -150,7 +154,7 @@ const ExpenseCategoryDetailsModal = ({ category, range, mockState, open, onClose
     {
       id: "paidAmount",
       key: "paidAmount",
-      title: "Pagado",
+      title: "Pagado en el período",
       width: "124px",
       align: "right",
       value: (item) => getFormatedPrice(item.paidAmount),
@@ -158,7 +162,7 @@ const ExpenseCategoryDetailsModal = ({ category, range, mockState, open, onClose
     {
       id: "pendingAmount",
       key: "pendingAmount",
-      title: "Pendiente",
+      title: "Pendiente al corte",
       width: "124px",
       align: "right",
       value: (item) => getFormatedPrice(item.pendingAmount),
@@ -166,7 +170,7 @@ const ExpenseCategoryDetailsModal = ({ category, range, mockState, open, onClose
     {
       id: "state",
       key: "state",
-      title: "Estado",
+      title: "Estado al corte",
       width: "112px",
       align: "right",
       value: (item) => item.stateLabel ?? item.state,
@@ -187,8 +191,13 @@ const ExpenseCategoryDetailsModal = ({ category, range, mockState, open, onClose
             Gastos de {formatCategoryName(category?.name)}
           </DetailModalTitle>
           <DetailModalSummary>
-            Total de la categoría: {getFormatedPrice(modalTotal)}
+            Gasto neto de la categoría: {getFormatedPrice(modalTotal)}
           </DetailModalSummary>
+          {!!cancelledExpensesPaidAmount && (
+            <PanelDescription>
+              Pagado en el período de gastos anulados al cierre: {getFormatedPrice(cancelledExpensesPaidAmount)}
+            </PanelDescription>
+          )}
           <DetailCloseButton type="button" aria-label="Cerrar detalle de gastos" onClick={onClose}>
             <Icon name={ICONS.TIMES} />
           </DetailCloseButton>
@@ -198,7 +207,7 @@ const ExpenseCategoryDetailsModal = ({ category, range, mockState, open, onClose
             isLoading={details.isLoading}
             error={details.error}
             empty={!items.length}
-            emptyMessage="No hay gastos para esta categoría en el período."
+            emptyMessage="No hay altas, anulaciones ni pagos para esta categoría en el período."
           >
             <DetailTableWrap>
               <Table
@@ -246,21 +255,24 @@ const ExpensesByCategory = ({ data, isLoading, error, range, mockState, category
             isLoading={isLoading}
             error={error}
             empty={!hasExpensesData || !hasCategories}
-            emptyMessage="No hay gastos registrados para este período."
+            emptyMessage="No hay altas, anulaciones ni pagos en este período."
           />
         ) : (
           <>
             <ExpenseSummary>
               <ExpenseSummaryItem>
-                <SummaryLabel>Total</SummaryLabel>
+                <SummaryLabel>Gasto neto</SummaryLabel>
                 <SummaryValue>{getFormatedPrice(data.total)}</SummaryValue>
               </ExpenseSummaryItem>
               <ExpenseSummaryItem>
-                <SummaryLabel>Pagado</SummaryLabel>
+                <SummaryLabel>Pagado en el período</SummaryLabel>
                 <SummaryValue>{getFormatedPrice(data.paidAmount)}</SummaryValue>
+                <PanelDescription>
+                  De gastos anulados al cierre: {getFormatedPrice(data.cancelledExpensesPaidAmount ?? 0)}
+                </PanelDescription>
               </ExpenseSummaryItem>
               <ExpenseSummaryItem>
-                <SummaryLabel>Pendiente</SummaryLabel>
+                <SummaryLabel>Pendiente de altas al corte</SummaryLabel>
                 <SummaryValue>{getFormatedPrice(data.pendingAmount)}</SummaryValue>
               </ExpenseSummaryItem>
             </ExpenseSummary>
@@ -279,6 +291,9 @@ const ExpensesByCategory = ({ data, isLoading, error, range, mockState, category
                       </OverflowWrapper>
                     </RankedName>
                     <RankedMeta>Importe neto · {formatPercent(category.sharePct)}</RankedMeta>
+                    {!!category.paidAmount && (
+                      <RankedMeta>Pagado en el período · {getFormatedPrice(category.paidAmount)}</RankedMeta>
+                    )}
                   </div>
                   <CategoryAmountGroup>
                     <RankedAmount>{getFormatedPrice(category.amount)}</RankedAmount>
@@ -312,7 +327,7 @@ const ExpenseComposition = ({ data, isLoading, error }) => {
       <PanelHeader>
         <PanelHeaderGroup>
           <PanelTitle>Composición de gastos</PanelTitle>
-          <PanelDescription>Gastos registrados menos anulaciones registradas en el período.</PanelDescription>
+          <PanelDescription>Altas y anulaciones por la fecha de cada evento.</PanelDescription>
         </PanelHeaderGroup>
       </PanelHeader>
       <PanelBody>
@@ -396,7 +411,7 @@ const ExpensesChart = ({ data, isLoading, error }) => {
           isLoading={isLoading}
           error={error}
           empty={isEmpty}
-          emptyMessage="Todavía no hay gastos para graficar en este período."
+          emptyMessage="No hay altas ni anulaciones para graficar en este período."
         >
           <ChartWrap>
             <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Evolución de gastos">
@@ -623,8 +638,10 @@ const BusinessEvolutionChart = ({ salesTimeseries, expenses, isLoading, error })
 };
 
 const SummaryHighlights = ({ topProducts, expenses }) => {
-  const leadingProduct = topProducts?.items?.[0];
-  const leadingExpenseCategory = expenses?.categories?.[0];
+  const leadingProduct = topProducts?.items?.find(({ revenue }) => revenue > 0);
+  const leadingExpenseCategory = expenses?.categories?.find(({ registeredAmount, cancellationsAmount }) =>
+    registeredAmount || cancellationsAmount
+  );
 
   return (
     <Panel>
@@ -643,7 +660,7 @@ const SummaryHighlights = ({ topProducts, expenses }) => {
               ) : "Sin producto líder"}
             </HighlightTitle>
             {leadingProduct?.brandName && <HighlightMeta>{leadingProduct.brandName}</HighlightMeta>}
-            <HighlightAmount>{getFormatedPrice(leadingProduct?.revenue ?? 0)}</HighlightAmount>
+            {leadingProduct && <HighlightAmount>{getFormatedPrice(leadingProduct.revenue)}</HighlightAmount>}
           </HighlightItem>
           <HighlightItem>
             <HighlightLabel>Principal categoría de gasto</HighlightLabel>
@@ -726,7 +743,9 @@ const rankingDimensionMeta = {
 
 const SalesRanking = ({ range, mockState }) => {
   const [dimension, setDimension] = useState(ANALYTICS_SALES_RANKING_DIMENSIONS.PRODUCTS);
-  const ranking = useAnalyticsSalesRanking({ range, dimension, mockState });
+  const [deductCancellations, setDeductCancellations] = useState(true);
+  const [association, setAssociation] = useState(ANALYTICS_SALES_RANKING_ASSOCIATIONS.HISTORICAL);
+  const ranking = useAnalyticsSalesRanking({ range, dimension, deductCancellations, association, mockState });
   const items = ranking.data?.items ?? [];
   const dimensionConfig = rankingDimensionMeta[dimension];
 
@@ -747,6 +766,27 @@ const SalesRanking = ({ range, mockState }) => {
               )}
             </PanelTitleInline>
           </PanelTitle>
+          <Checkbox
+            toggle
+            label="Descontar anulaciones"
+            checked={deductCancellations}
+            onChange={(_, { checked }) => setDeductCancellations(checked)}
+          />
+          {dimension !== ANALYTICS_SALES_RANKING_DIMENSIONS.PRODUCTS && (
+            <SegmentedControl role="group" aria-label="Asociación del ranking">
+              {ANALYTICS_SALES_RANKING_ASSOCIATION_OPTIONS.map((option) => (
+                <SegmentButton
+                  key={option.key}
+                  type="button"
+                  $active={association === option.key}
+                  aria-pressed={association === option.key}
+                  onClick={() => setAssociation(option.key)}
+                >
+                  {option.label}
+                </SegmentButton>
+              ))}
+            </SegmentedControl>
+          )}
         </PanelHeaderGroup>
         <SegmentedControl aria-label="Dimensión del ranking de ventas">
           {ANALYTICS_SALES_RANKING_OPTIONS.map((option) => (
@@ -891,8 +931,10 @@ const AnalyticsPage = ({ mockState = ANALYTICS_MOCK_STATES.READY, initialActiveT
   const expenses = useAnalyticsExpenses({ range: appliedRange, mockState });
   const isDashboardLoading = overview.isLoading || salesTimeseries.isLoading || topProducts.isLoading || expenses.isLoading;
   const hasCurrentSalesData = salesTimeseries.data?.current?.some(({ netSales, salesCount, grossProfit }) =>
-    netSales > 0 || salesCount > 0 || grossProfit > 0
+    netSales !== 0 || salesCount > 0 || grossProfit !== 0
   ) ?? false;
+  const hasCurrentExpenseData = expenses.data?.registeredAmount ||
+    expenses.data?.cancellationsAmount || expenses.data?.paidAmount;
   const isGlobalEmpty = !isDashboardLoading &&
     !overview.error &&
     !salesTimeseries.error &&
@@ -900,7 +942,7 @@ const AnalyticsPage = ({ mockState = ANALYTICS_MOCK_STATES.READY, initialActiveT
     !!salesTimeseries.data &&
     !!expenses.data &&
     !hasCurrentSalesData &&
-    expenses.data.total === 0;
+    !hasCurrentExpenseData;
 
   const handlePresetChange = (event) => {
     const nextPreset = event.target.value;

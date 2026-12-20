@@ -56,10 +56,14 @@ const AUGUST_TO_25_RANGE = { from: "2026-08-01", to: "2026-08-25" };
 const AUGUST_FIRST_DAYS_RANGE = { from: "2026-08-01", to: "2026-08-04" };
 const AUGUST_CANCELLED_LATER_RANGE = { from: "2026-08-20", to: "2026-08-20" };
 const SEPTEMBER_CANCELLATION_RANGE = { from: "2026-09-05", to: "2026-09-05" };
+const TICKET_ADJUSTMENT_RANGE = { from: "2026-09-05", to: "2026-09-12" };
 const SEPTEMBER_PARTIAL_COST_RANGE = { from: "2026-09-10", to: "2026-09-12" };
 const OCTOBER_UNKNOWN_COST_RANGE = { from: "2026-10-01", to: "2026-10-02" };
-const OFFICIAL_EMPTY_RANGE = { from: "2026-05-05", to: "2026-05-11" };
+const PARTIAL_MARGIN_CANCELLATION_RANGE = { from: "2026-10-05", to: "2026-10-05" };
+const OFFICIAL_EMPTY_RANGE = { from: "2026-05-06", to: "2026-05-11" };
 const EXPENSE_ONLY_RANGE = { from: "2026-05-10", to: "2026-05-12" };
+const EXPENSE_PAYMENT_ONLY_RANGE = { from: "2026-11-12", to: "2026-11-14" };
+const EXPENSE_CANCELLED_RANGE = { from: "2026-11-10", to: "2026-11-20" };
 
 const formatNumber = (number) => Number(number).toLocaleString("es-AR", {
   maximumFractionDigits: 2,
@@ -81,10 +85,7 @@ const queryFor = (section) => {
   if (hookScenario === "empty") {
     return {
       data: {
-        overview: analyticsMock.buildMockOverview({
-          range: OFFICIAL_EMPTY_RANGE,
-          comparisonRange: { from: "2026-04-28", to: "2026-05-04" },
-        }),
+        overview: analyticsMock.buildMockOverview({ range: OFFICIAL_EMPTY_RANGE }),
         sales: analyticsMock.buildMockSalesTimeseries({ range: OFFICIAL_EMPTY_RANGE }),
         products: analyticsMock.buildMockProducts({ range: OFFICIAL_EMPTY_RANGE }),
         expenses: analyticsMock.buildMockExpenses({ range: OFFICIAL_EMPTY_RANGE }),
@@ -94,16 +95,23 @@ const queryFor = (section) => {
     };
   }
 
-  if (hookScenario === "expenseOnly") {
+  const scenarioRange = {
+    expenseOnly: EXPENSE_ONLY_RANGE,
+    expensePaymentsOnly: EXPENSE_PAYMENT_ONLY_RANGE,
+    expenseCancelled: EXPENSE_CANCELLED_RANGE,
+    ticketAdjustment: TICKET_ADJUSTMENT_RANGE,
+    ticketCancellationOnly: SEPTEMBER_CANCELLATION_RANGE,
+    partialMarginCancellation: PARTIAL_MARGIN_CANCELLATION_RANGE,
+    leaderZero: { from: "2026-10-08", to: "2026-10-08" },
+    negativeComparison: { from: "2026-09-08", to: "2026-09-10" },
+  }[hookScenario];
+  if (scenarioRange) {
     return {
       data: {
-        overview: analyticsMock.buildMockOverview({
-          range: EXPENSE_ONLY_RANGE,
-          comparisonRange: { from: "2026-05-07", to: "2026-05-09" },
-        }),
-        sales: analyticsMock.buildMockSalesTimeseries({ range: EXPENSE_ONLY_RANGE }),
-        products: analyticsMock.buildMockProducts({ range: EXPENSE_ONLY_RANGE }),
-        expenses: analyticsMock.buildMockExpenses({ range: EXPENSE_ONLY_RANGE }),
+        overview: analyticsMock.buildMockOverview({ range: scenarioRange }),
+        sales: analyticsMock.buildMockSalesTimeseries({ range: scenarioRange }),
+        products: analyticsMock.buildMockProducts({ range: scenarioRange }),
+        expenses: analyticsMock.buildMockExpenses({ range: scenarioRange }),
       }[section],
       isLoading: false,
       error: null,
@@ -211,7 +219,7 @@ Module._load = function loadWithAnalyticsMocks(request, parent, isMain) {
       useAnalyticsOverview: () => queryFor("overview"),
       useAnalyticsSalesTimeseries: () => queryFor("sales"),
       useAnalyticsTopProducts: () => queryFor("products"),
-      useAnalyticsSalesRanking: ({ range, dimension }) => {
+      useAnalyticsSalesRanking: ({ range, dimension, deductCancellations, association }) => {
         if (hookScenario === "productsError") {
           return { data: undefined, isLoading: false, error: new Error("ranking-error") };
         }
@@ -221,6 +229,8 @@ Module._load = function loadWithAnalyticsMocks(request, parent, isMain) {
             data: {
               range,
               dimension,
+              deductCancellations,
+              association,
               items: [],
             },
             isLoading: false,
@@ -229,7 +239,7 @@ Module._load = function loadWithAnalyticsMocks(request, parent, isMain) {
         }
 
         return {
-          data: analyticsMock.buildMockSalesRanking({ range: range ?? AUGUST_RANGE, dimension }),
+          data: analyticsMock.buildMockSalesRanking({ range: range ?? AUGUST_RANGE, dimension, deductCancellations, association }),
           isLoading: false,
           error: null,
         };
@@ -301,6 +311,7 @@ Module._load = function loadWithAnalyticsMocks(request, parent, isMain) {
 };
 
 const analyticsMock = require("../../src/components/analytics/analytics.mock.js");
+const { getChangeDisplay, getChangeIsPositive } = require("../../src/components/analytics/analytics.utils.js");
 const AnalyticsPage = require("../../src/components/analytics/AnalyticsPage").default;
 
 const renderAnalytics = (scenario = "ready", props = {}) => {
@@ -326,6 +337,7 @@ test("analytics mock ranges produce different correct aggregates", () => {
 
   assert.equal(august.kpis.netSales.value, 8299000);
   assert.equal(august.kpis.salesCount.value, 380);
+  assert.equal(august.kpis.confirmedAverageTicket.value, 21839.47);
   assert.equal(august.kpis.averageTicket.value, 21839.47);
   assert.equal(august.kpis.expenses.value, 1280000);
   assert.equal(july.kpis.netSales.value, 6169000);
@@ -444,6 +456,102 @@ test("gross margin comparison uses percentage points", () => {
   assert.equal(overview.kpis.grossMargin.changePercentagePoints, 0.92);
 });
 
+test("relative comparisons have no base when the previous period is zero or unavailable", () => {
+  const { kpis } = analyticsMock.buildMockOverview({ range: SEPTEMBER_PARTIAL_COST_RANGE });
+  assert.ok(kpis.netSales.value > 0);
+  assert.equal(kpis.netSales.previousValue, 0);
+  assert.equal(kpis.netSales.changePct, null);
+  assert.equal(kpis.grossProfit.previousValue, null);
+  assert.equal(kpis.grossProfit.changePct, null);
+  assert.equal(kpis.grossMargin.previousValue, null);
+  assert.equal(kpis.grossMargin.changePercentagePoints, null);
+
+  const { netSales } = analyticsMock.buildMockOverview({ range: OFFICIAL_EMPTY_RANGE, comparisonRange: OFFICIAL_EMPTY_RANGE }).kpis;
+  assert.equal(netSales.value, 0);
+  assert.equal(netSales.previousValue, 0);
+  assert.equal(netSales.changePct, null);
+  assert.equal(getChangeDisplay({ metric: {}, changeKey: "changePct" }), null);
+});
+
+test("comparisons preserve a real zero change in percentages and percentage points", () => {
+  const { kpis } = analyticsMock.buildMockOverview({
+    range: { from: "2026-07-31", to: "2026-07-31" },
+    comparisonRange: { from: "2026-07-20", to: "2026-07-20" },
+  });
+  assert.equal(kpis.salesCount.previousValue, 16);
+  assert.equal(kpis.salesCount.changePct, 0);
+  assert.equal(getChangeDisplay({ metric: kpis.salesCount, changeKey: "changePct" }).value, "0,00%");
+  assert.equal(kpis.grossMargin.previousValue, 28);
+  assert.equal(kpis.grossMargin.changePercentagePoints, 0);
+  assert.equal(getChangeDisplay({
+    metric: kpis.grossMargin, changeKey: "changePercentagePoints", isPercentagePoints: true,
+  }).value, "0,00 puntos porcentuales");
+});
+
+test("monetary comparisons display signed differences for negative bases without changing mock percentages", () => {
+  const range = { from: "2026-09-06", to: "2026-09-06" };
+  const { netSales } = analyticsMock.buildMockOverview({ range }).kpis;
+  const { netExpense } = analyticsMock.buildMockExpenses({ range }).kpis;
+
+  assert.equal(netSales.previousValue, -389000);
+  assert.equal(netSales.changePct, -100);
+  const salesChange = getChangeDisplay({ metric: netSales, changeKey: "changePct", formatKey: "price" });
+  assert.equal(salesChange.rawValue, 389000);
+  assert.equal(salesChange.direction, "up");
+  assert.match(salesChange.value, /^\+\$\s?389\.000,00$/);
+  assert.equal(getChangeIsPositive({ change: salesChange, higherIsPositive: true }), true);
+  assert.equal(netExpense.previousValue, -203000);
+  assert.equal(netExpense.changePct, -100);
+  const expenseChange = getChangeDisplay({ metric: netExpense, changeKey: "changePct", formatKey: "price" });
+  assert.equal(expenseChange.rawValue, 203000);
+  assert.match(expenseChange.value, /^\+\$\s?203\.000,00$/);
+  assert.equal(getChangeIsPositive({ change: expenseChange, higherIsPositive: false }), false);
+});
+
+test("monetary change uses amount only for negative previous values", () => {
+  const display = (value, previousValue, changePct) => getChangeDisplay({
+    metric: { value, previousValue, changePct }, changeKey: "changePct", formatKey: "price",
+  });
+  const decrease = display(-120, -100, 20);
+  assert.equal(decrease.rawValue, -20);
+  assert.equal(decrease.direction, "down");
+  assert.match(decrease.value, /^-\$\s?20,00$/);
+  assert.equal(getChangeIsPositive({ change: decrease, higherIsPositive: false }), true);
+  assert.match(display(-100, -100, 0).value, /^\$\s?0,00$/);
+  assert.equal(display(120, 100, 20).value, "+20,00%");
+  assert.equal(display(100, 100, 0).value, "0,00%");
+  assert.equal(display(100, 0, null), null);
+  assert.equal(display(100, null, null), null);
+  assert.equal(display(null, -100, null), null);
+  assert.equal(getChangeDisplay({
+    metric: { value: -10, previousValue: -20, changePercentagePoints: 10 },
+    changeKey: "changePercentagePoints", isPercentagePoints: true, formatKey: "percent",
+  }).value, "+10,00 puntos porcentuales");
+});
+
+test("Resumen, Ventas and Gastos display signed monetary comparisons for negative bases", () => {
+  const summary = renderAnalytics("negativeComparison", { initialActiveTabIndex: 0 });
+  const sales = renderAnalytics("negativeComparison", { initialActiveTabIndex: 1 });
+  const expenses = renderAnalytics("negativeComparison", { initialActiveTabIndex: 2 });
+
+  for (const html of [summary, sales]) {
+    assert.match(html, /\+\$\s?509\.000,00/);
+    assert.match(html, /\+\$\s?138\.300,00/);
+  }
+  assert.match(summary, /\+\$\s?261\.000,00/);
+  assert.match(expenses, /\+\$\s?261\.000,00/);
+});
+
+test("Resumen, Ventas and Gastos show a neutral label when a comparison has no base", () => {
+  for (const initialActiveTabIndex of [0, 1, 2]) {
+    const html = renderAnalytics("expensePaymentsOnly", { initialActiveTabIndex });
+    assert.match(html, />Sin base comparativa<\/span>/);
+    assert.doesNotMatch(html, /\+100,00%/);
+  }
+  const salesHtml = renderAnalytics("partialCoverage", { initialActiveTabIndex: 1 });
+  assert.match(salesHtml, /Período anterior: Sin datos/);
+});
+
 test("net sales are confirmed sales minus cancellations from the selected period", () => {
   const august = analyticsMock.buildMockOverview({
     range: AUGUST_RANGE,
@@ -462,6 +570,57 @@ test("net sales are confirmed sales minus cancellations from the selected period
     netSales: -389000,
   });
   assert.equal(cancellationDay.kpis.netSales.value, -389000);
+});
+
+test("confirmed and adjusted average tickets use confirmations as denominator and separate comparisons", () => {
+  const { kpis } = analyticsMock.buildMockOverview({ range: TICKET_ADJUSTMENT_RANGE });
+
+  assert.equal(kpis.salesCount.value, 8);
+  assert.equal(kpis.netSales.value, -219000);
+  assert.deepEqual(kpis.confirmedAverageTicket, {
+    value: 21250, previousValue: 22128.21, changePct: -3.97, isAvailable: true,
+  });
+  assert.deepEqual(kpis.averageTicket, {
+    value: -27375, previousValue: 22128.21, changePct: -223.71, isAvailable: true,
+  });
+  const html = renderAnalytics("ticketAdjustment", { initialActiveTabIndex: 1 });
+  assert.match(html, /-\$\s?27\.375,00/);
+});
+
+test("average tickets have no data without confirmations, even when there are cancellations", () => {
+  const cancellation = analyticsMock.buildMockOverview({ range: SEPTEMBER_CANCELLATION_RANGE });
+  assert.equal(cancellation.kpis.salesCount.value, 0);
+  assert.equal(cancellation.kpis.netSales.value, -389000);
+
+  for (const kpis of [
+    cancellation.kpis,
+    analyticsMock.buildMockOverview({ range: OFFICIAL_EMPTY_RANGE }).kpis,
+    analyticsMock.emptyAnalyticsMockData.overview.kpis,
+  ]) {
+    for (const key of ["confirmedAverageTicket", "averageTicket"]) {
+      assert.equal(kpis[key].value, null);
+      assert.equal(kpis[key].isAvailable, false);
+      assert.equal(kpis[key].changePct, null);
+    }
+  }
+
+  const html = renderAnalytics("ticketCancellationOnly", { initialActiveTabIndex: 1 });
+  const cards = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/g);
+  for (const label of ["Ticket promedio confirmado", "Ticket promedio ajustado"]) {
+    const card = cards.find((item) => item.includes(label));
+    assert.match(card, />Sin datos<\/div>/);
+    assert.match(card, />Sin base comparativa<\/span>/);
+  }
+});
+
+test("average tickets have no comparison when the previous period has no confirmations", () => {
+  const { kpis } = analyticsMock.buildMockOverview({ range: SEPTEMBER_PARTIAL_COST_RANGE });
+  for (const key of ["confirmedAverageTicket", "averageTicket"]) {
+    assert.equal(kpis[key].value, 21250);
+    assert.equal(kpis[key].previousValue, null);
+    assert.equal(kpis[key].isAvailable, true);
+    assert.equal(kpis[key].changePct, null);
+  }
 });
 
 test("sales use confirmedAt and cancellations use cancelledAt across periods", () => {
@@ -496,6 +655,84 @@ test("margin coverage is 100 percent when every sale has historical cost", () =>
   assert.equal(overview.kpis.grossProfit.tooltip, undefined);
 });
 
+test("gross profit reverses historical margin in the cancellation period", () => {
+  const confirmed = analyticsMock.buildMockOverview({ range: AUGUST_CANCELLED_LATER_RANGE });
+  const cancelled = analyticsMock.buildMockOverview({ range: SEPTEMBER_CANCELLATION_RANGE });
+
+  assert.equal(confirmed.kpis.grossProfit.value, 116700);
+  assert.equal(cancelled.kpis.grossProfit.value, -116700);
+  assert.equal(cancelled.kpis.grossProfit.isAvailable, true);
+  assert.equal(cancelled.kpis.grossMargin.value, null);
+  assert.equal(cancelled.kpis.grossMargin.isAvailable, false);
+  assert.equal(cancelled.kpis.grossMargin.changePercentagePoints, null);
+  assert.deepEqual(cancelled.marginCoverage, {
+    revenueWithKnownCost: 389000, revenueWithoutKnownCost: 0, percentage: 100,
+  });
+  assert.equal(analyticsMock.buildMockSalesTimeseries({ range: SEPTEMBER_CANCELLATION_RANGE }).current[0].grossProfit, -116700);
+});
+
+test("adjusted margin uses signed known revenue and absolute coverage for mixed events", () => {
+  const negative = analyticsMock.buildMockOverview({ range: TICKET_ADJUSTMENT_RANGE });
+  assert.equal(negative.kpis.grossProfit.value, -45100);
+  assert.equal(negative.kpis.grossMargin.value, null);
+  assert.deepEqual(negative.marginCoverage, {
+    revenueWithKnownCost: 511000, revenueWithoutKnownCost: 48000, percentage: 91.41,
+  });
+  assert.equal(negative.kpis.grossProfit.hasWarning, true);
+
+  const positive = analyticsMock.buildMockOverview({
+    range: { from: "2026-08-29", to: "2026-09-12" },
+    comparisonRange: SEPTEMBER_CANCELLATION_RANGE,
+  });
+  assert.equal(positive.kpis.grossProfit.value, 344810);
+  assert.equal(positive.kpis.grossMargin.value, 34.07);
+  assert.equal(positive.kpis.grossMargin.changePercentagePoints, null);
+  assert.deepEqual(positive.marginCoverage, {
+    revenueWithKnownCost: 1790000, revenueWithoutKnownCost: 48000, percentage: 97.39,
+  });
+});
+
+test("cancellations preserve partial and missing historical cost coverage", () => {
+  const partial = analyticsMock.buildMockOverview({ range: PARTIAL_MARGIN_CANCELLATION_RANGE });
+  assert.equal(partial.kpis.grossProfit.value, -21600);
+  assert.equal(partial.kpis.grossProfit.hasWarning, true);
+  assert.equal(partial.kpis.grossMargin.isAvailable, false);
+  assert.deepEqual(partial.marginCoverage, {
+    revenueWithKnownCost: 72000, revenueWithoutKnownCost: 48000, percentage: 60,
+  });
+
+  const missing = analyticsMock.buildMockOverview({ range: { from: "2026-10-06", to: "2026-10-06" } });
+  assert.equal(missing.kpis.grossProfit.value, null);
+  assert.equal(missing.kpis.grossMargin.value, null);
+  assert.deepEqual(missing.marginCoverage, {
+    revenueWithKnownCost: 0, revenueWithoutKnownCost: 70000, percentage: 0,
+  });
+});
+
+test("zero adjusted revenue leaves monetary margin available but percentage unavailable", () => {
+  const overview = analyticsMock.buildMockOverview({ range: { from: "2026-10-08", to: "2026-10-08" } });
+  assert.equal(overview.kpis.grossProfit.value, 0);
+  assert.equal(overview.kpis.grossProfit.isAvailable, true);
+  assert.equal(overview.kpis.grossMargin.value, null);
+  assert.equal(overview.kpis.grossMargin.isAvailable, false);
+  assert.equal(overview.marginCoverage.revenueWithKnownCost, 200000);
+  assert.equal(overview.marginCoverage.percentage, 100);
+});
+
+test("Resumen and Ventas display negative monetary margin even without confirmations", () => {
+  const summary = renderAnalytics("partialMarginCancellation", { initialActiveTabIndex: 0 });
+  assert.doesNotMatch(summary, /No hay datos para este período/);
+  assert.match(summary, /-\$\s?21\.600,00/);
+  assert.match(summary, /Sin datos de margen/);
+
+  const sales = renderAnalytics("partialMarginCancellation", { initialActiveTabIndex: 1 });
+  const cards = sales.match(/<article\b[^>]*>[\s\S]*?<\/article>/g);
+  const grossProfit = cards.find((card) => card.includes('Información: Margen bruto"'));
+  const grossMargin = cards.find((card) => card.includes('Información: Margen bruto %"'));
+  assert.match(grossProfit, /-\$\s?21\.600,00/);
+  assert.match(grossMargin, />Sin datos<\/div>/);
+});
+
 test("partial margin coverage excludes unknown costs and treats zero cost as known", () => {
   const overview = analyticsMock.buildMockOverview({ range: SEPTEMBER_PARTIAL_COST_RANGE });
 
@@ -508,7 +745,7 @@ test("partial margin coverage excludes unknown costs and treats zero cost as kno
   assert.equal(overview.kpis.grossProfit.value, 71600);
   assert.equal(overview.kpis.grossMargin.value, 58.69);
   assert.equal(overview.kpis.grossProfit.isAvailable, true);
-  assert.match(overview.kpis.grossProfit.tooltip, /71\.76% de las ventas/);
+  assert.match(overview.kpis.grossProfit.tooltip, /71\.76% del volumen de confirmaciones y anulaciones/);
 });
 
 test("zero margin coverage renders gross margin KPIs as unavailable", () => {
@@ -535,10 +772,7 @@ test("expenses increase is configured as visually negative", () => {
 });
 
 test("official empty range returns empty contracts and global empty state", () => {
-  const overview = analyticsMock.buildMockOverview({
-    range: OFFICIAL_EMPTY_RANGE,
-    comparisonRange: { from: "2026-04-28", to: "2026-05-04" },
-  });
+  const overview = analyticsMock.buildMockOverview({ range: OFFICIAL_EMPTY_RANGE });
   const products = analyticsMock.buildMockProducts({ range: OFFICIAL_EMPTY_RANGE });
   const expenses = analyticsMock.buildMockExpenses({ range: OFFICIAL_EMPTY_RANGE });
   const series = analyticsMock.buildMockSalesTimeseries({ range: OFFICIAL_EMPTY_RANGE });
@@ -547,7 +781,7 @@ test("official empty range returns empty contracts and global empty state", () =
   assert.equal(overview.kpis.netSales.value, 0);
   assert.deepEqual(products.items, []);
   assert.deepEqual(expenses.categories, []);
-  assert.equal(series.current.length, 7);
+  assert.equal(series.current.length, 6);
   assert.equal(series.current.every(({ netSales, salesCount, grossProfit }) =>
     netSales === 0 && salesCount === 0 && grossProfit === 0
   ), true);
@@ -614,7 +848,7 @@ test("Resumen shows gross margin percentage next to the gross profit value", () 
 
   assert.match(html, /29,76%[^<]*de margen/);
   assert.doesNotMatch(html, /Margen sobre ventas del período/);
-  assert.match(html, /Ventas menos el costo histórico de los productos vendidos\./);
+  assert.match(html, /Margen histórico de confirmaciones menos margen histórico de anulaciones del período\./);
   assert.match(source, /<KpiValue>[\s\S]*<KpiSecondaryText>/);
 });
 
@@ -631,6 +865,23 @@ test("Resumen shows compact highlights instead of full rankings", () => {
   assert.doesNotMatch(html, /Top productos por facturación/);
   assert.doesNotMatch(html, /Gastos por categoría/);
   assert.doesNotMatch(html, /Importe neto ·/);
+});
+
+test("Resumen uses the adjusted product ranking and requires positive revenue for its leader", () => {
+  const range = TICKET_ADJUSTMENT_RANGE;
+  const products = analyticsMock.buildMockProducts({ range }).items;
+  assert.deepEqual(products, analyticsMock.buildMockSalesRanking({ range, deductCancellations: true }).items);
+  assert.equal(products[0].productId, "SHER22011");
+  assert.equal(products[0].revenue, 72000);
+
+  const html = renderAnalytics("ticketAdjustment");
+  assert.match(html, /Producto líder[\s\S]*?Sherwin Williams Loxon Exterior 20 Lts\./);
+  assert.doesNotMatch(html, /Cetol Classic Brillante Natural 4 Lts\./);
+
+  for (const scenario of ["ticketCancellationOnly", "leaderZero", "expenseOnly"]) {
+    const noLeaderHtml = renderAnalytics(scenario);
+    assert.match(noLeaderHtml, /Sin producto líder/, scenario);
+  }
 });
 
 test("Resumen uses business evolution while Ventas keeps the comparative chart", () => {
@@ -659,7 +910,8 @@ test("Ventas tab shows commercial KPIs without Gastos KPI", () => {
 
   assert.match(html, /Ventas netas/);
   assert.match(html, /Cantidad de ventas/);
-  assert.match(html, /Ticket promedio/);
+  assert.match(html, /Ticket promedio confirmado/);
+  assert.match(html, /Ticket promedio ajustado/);
   assert.match(html, /Margen bruto/);
   assert.match(html, /Margen bruto %/);
   assert.match(html, /\+0,92 puntos porcentuales/);
@@ -682,7 +934,7 @@ test("Ventas tab shows a compact net sales composition", () => {
 test("Ventas tab explains partial margin coverage near margin KPIs", () => {
   const html = renderAnalytics("partialCoverage", { initialActiveTabIndex: 1 });
 
-  assert.match(html, /El margen fue calculado sobre el 71\.76% de las ventas que tienen costo informado\./);
+  assert.match(html, /El margen fue calculado sobre el 71\.76% del volumen de confirmaciones y anulaciones que tiene costo informado\./);
   assert.doesNotMatch(html, /Sin datos<!-- --> <!-- -->vs período anterior/);
 });
 
@@ -703,12 +955,159 @@ test("sales ranking defaults to Productos and exposes all dimensions", (t) => {
   assert.match(html, /Proveedores/);
   assert.match(html, /Cetol Classic Brillante Natural 4 Lts\./);
   assert.match(html, /Rodillo profesional microfibra alta densidad 22 cm/);
+  assert.match(html, /Descontar anulaciones/);
+  assert.match(html, /<input[^>]*type="checkbox"[^>]*checked=""/);
+  assert.doesNotMatch(html, /Asociación del ranking/);
+  assert.doesNotMatch(renderAnalytics(), /Descontar anulaciones/);
+});
+
+test("sales ranking totals and quantities come from historical lines in each mode", () => {
+  const range = TICKET_ADJUSTMENT_RANGE;
+  const confirmed = analyticsMock.buildMockSalesRanking({ range, deductCancellations: false });
+  const adjusted = analyticsMock.buildMockSalesRanking({ range });
+  const simplify = ({ productId, revenue, commercialQuantity }) => [productId, revenue, commercialQuantity];
+
+  assert.equal(confirmed.deductCancellations, false);
+  assert.equal(adjusted.deductCancellations, true);
+  assert.deepEqual(confirmed.items.map(simplify), [
+    ["SHER22011", 72000, 3], ["CECE93106", 50000, 2], ["GEN00018", 48000, 8],
+  ]);
+  assert.deepEqual(adjusted.items.map(simplify), [
+    ["SHER22011", 72000, 3], ["GEN00018", 48000, 8], ["CECE93106", -339000, -17],
+  ]);
+
+  for (const dimension of ["products", "brands", "suppliers"]) {
+    const confirmedRanking = analyticsMock.buildMockSalesRanking({ range, dimension, deductCancellations: false });
+    const adjustedRanking = analyticsMock.buildMockSalesRanking({ range, dimension, deductCancellations: true });
+    assert.equal(sumAmount(confirmedRanking.items, "revenue"), 170000, dimension);
+    assert.deepEqual(adjustedRanking.items.map(({ revenue }) => revenue), [72000, 48000, -339000], dimension);
+    assert.equal(sumAmount(adjustedRanking.items, "revenue"), -219000, dimension);
+  }
+  assert.deepEqual(analyticsMock.buildMockSalesRanking({ range, dimension: "brands" }).items.map(({ name }) => name),
+    ["SHERWIN", "Sin marca", "CETOL"]);
+  assert.deepEqual(analyticsMock.buildMockSalesRanking({ range, dimension: "suppliers" }).items.map(({ name }) => name),
+    ["Sherwin Williams", "Sin proveedor", "CETOL"]);
+});
+
+test("sales ranking reverses cancellations separately from the original confirmation period", () => {
+  const original = analyticsMock.buildMockSalesRanking({ range: AUGUST_CANCELLED_LATER_RANGE });
+  assert.equal(original.items[0].revenue, 389000);
+  assert.equal(original.items[0].commercialQuantity, 19);
+
+  for (const dimension of ["products", "brands", "suppliers"]) {
+    const range = SEPTEMBER_CANCELLATION_RANGE;
+    const adjusted = analyticsMock.buildMockSalesRanking({ range, dimension });
+    const confirmed = analyticsMock.buildMockSalesRanking({ range, dimension, deductCancellations: false });
+    assert.equal(adjusted.items.length, 1);
+    assert.equal(adjusted.items[0].revenue, -389000);
+    assert.deepEqual(confirmed.items, []);
+  }
+  const cancelledProducts = analyticsMock.buildMockSalesRanking({ range: PARTIAL_MARGIN_CANCELLATION_RANGE }).items;
+  assert.deepEqual(cancelledProducts.map(({ revenue, commercialQuantity }) => [revenue, commercialQuantity]), [
+    [-48000, -8], [-72000, -3],
+  ]);
+
+  const sameDay = analyticsMock.buildMockSalesRanking({ range: { from: "2026-10-08", to: "2026-10-08" } });
+  assert.equal(sameDay.items[0].revenue, 0);
+  assert.equal(sameDay.items[0].commercialQuantity, 0);
+});
+
+test("brand and supplier rankings resolve historical and current associations independently of cancellations", () => {
+  const range = TICKET_ADJUSTMENT_RANGE;
+  const ranking = (dimension, association, deductCancellations = true) =>
+    analyticsMock.buildMockSalesRanking({ range, dimension, association, deductCancellations }).items;
+  const simplify = ({ id, name, revenue }) => [id, name, revenue];
+
+  assert.deepEqual(ranking("brands", "historical").map(simplify), [
+    ["brand-sherwin", "SHERWIN", 72000], ["Sin marca", "Sin marca", 48000], ["brand-cetol", "CETOL", -339000],
+  ]);
+  assert.deepEqual(ranking("brands", "current").map(simplify), [
+    ["brand-sherwin", "SHERWIN", 72000], ["brand-accessories", "ACCESORIOS", 48000], ["brand-plavicon", "PLAVICON", -339000],
+  ]);
+  assert.deepEqual(ranking("suppliers", "historical").map(simplify), [
+    ["supplier-sherwin", "Sherwin Williams", 72000], ["Sin proveedor", "Sin proveedor", 48000], ["supplier-cetol", "CETOL", -339000],
+  ]);
+  assert.deepEqual(ranking("suppliers", "current").map(simplify), [
+    ["Sin asociación actual", "Sin asociación actual", 48000], ["supplier-sherwin", "Sherwin Williams", -267000],
+  ]);
+  assert.deepEqual(ranking("suppliers", "current", false).map(simplify), [
+    ["supplier-sherwin", "Sherwin Williams", 122000], ["Sin asociación actual", "Sin asociación actual", 48000],
+  ]);
+  for (const dimension of ["brands", "suppliers"]) {
+    for (const association of ["historical", "current"]) {
+      assert.equal(sumAmount(ranking(dimension, association), "revenue"), -219000);
+      assert.equal(sumAmount(ranking(dimension, association, false), "revenue"), 170000);
+    }
+  }
+  assert.deepEqual(ranking("products", "current"), ranking("products", "historical"));
+  assert.equal(analyticsMock.buildMockSalesRanking({ range, dimension: "brands" }).association, "historical");
+});
+
+test("current ranking groups by association ID and handles a missing product or only one missing association", () => {
+  const historical = analyticsMock.buildMockSalesRanking({ range: AUGUST_RANGE, dimension: "brands" }).items;
+  const current = analyticsMock.buildMockSalesRanking({ range: AUGUST_RANGE, dimension: "brands", association: "current" }).items;
+  const originalCetol = historical.find(({ id }) => id === "brand-cetol");
+  const originalPlavicon = historical.find(({ id }) => id === "brand-plavicon");
+  assert.equal(current.find(({ id }) => id === "brand-plavicon").revenue, originalCetol.revenue + originalPlavicon.revenue);
+  assert.ok(!current.some(({ id }) => id === "brand-cetol"));
+
+  const missingRange = { from: "2026-08-04", to: "2026-08-04" };
+  for (const dimension of ["brands", "suppliers"]) {
+    const { items } = analyticsMock.buildMockSalesRanking({ range: missingRange, dimension, association: "current" });
+    assert.equal(items[0].name, "Sin asociación actual");
+    assert.equal(items[0].revenue, 309000);
+  }
+  const partialRange = { from: "2026-08-07", to: "2026-08-07" };
+  const brand = analyticsMock.buildMockSalesRanking({ range: partialRange, dimension: "brands", association: "current" }).items[0];
+  const supplier = analyticsMock.buildMockSalesRanking({ range: partialRange, dimension: "suppliers", association: "current" }).items[0];
+  assert.equal(brand.name, "Sin asociación actual");
+  assert.equal(supplier.id, "supplier-akzo");
+  assert.equal(supplier.revenue, 266000);
+});
+
+test("association selector is visible for brand and supplier dimensions with historical as default", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-08-31T12:00:00Z") });
+  const useState = React.useState;
+  let selectedDimension = "brands";
+  let selectedAssociation = "historical";
+  t.mock.method(React, "useState", (initial) => useState(
+    initial === "products" ? selectedDimension : initial === "historical" ? selectedAssociation : initial
+  ));
+
+  const brands = renderAnalytics("ready", { initialActiveTabIndex: 1 });
+  assert.match(brands, /aria-label="Asociación del ranking"/);
+  assert.match(brands, /aria-pressed="true"[^>]*>Histórica<\/button>/);
+  assert.match(brands, /Sin marca/);
+
+  selectedDimension = "suppliers";
+  selectedAssociation = "current";
+  const suppliers = renderAnalytics("ready", { initialActiveTabIndex: 1 });
+  assert.match(suppliers, /aria-pressed="true"[^>]*>Actual<\/button>/);
+  assert.match(suppliers, /Sin asociación actual/);
+  assert.match(suppliers, /<input[^>]*type="checkbox"[^>]*checked=""/);
+});
+
+test("sales ranking renders negative revenue and quantity and keeps the switch in its query key", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-09-05T12:00:00Z") });
+  const html = renderAnalytics("ticketCancellationOnly", { initialActiveTabIndex: 1 });
+  assert.match(html, /-19 unidades/);
+  assert.match(html, /-\$\s?389\.000,00/);
+
+  const page = fs.readFileSync(path.join(root, "src", "components", "analytics", "AnalyticsPage", "index.jsx"), "utf8");
+  const api = fs.readFileSync(path.join(root, "src", "api", "analytics.js"), "utf8");
+  assert.match(page, /onChange=\{\(_, \{ checked \}\) => setDeductCancellations\(checked\)\}/);
+  assert.match(page, /useAnalyticsSalesRanking\(\{ range, dimension, deductCancellations, association, mockState \}\)/);
+  assert.match(page, /onClick=\{\(\) => setAssociation\(option\.key\)\}/);
+  assert.match(api, /queryKey: \[ANALYTICS_QUERY_KEYS\.SALES_RANKING, range, dimension, deductCancellations, association, mockState\]/);
+  assert.match(api, /provider\.getSalesRanking\(\{ range, dimension, deductCancellations, association \}\)/);
 });
 
 test("sales ranking items are sorted by descending revenue", () => {
   const products = analyticsMock.buildMockSalesRanking({ range: AUGUST_RANGE, dimension: "products" }).items;
   const brands = analyticsMock.buildMockSalesRanking({ range: AUGUST_RANGE, dimension: "brands" }).items;
   const suppliers = analyticsMock.buildMockSalesRanking({ range: AUGUST_RANGE, dimension: "suppliers" }).items;
+  assert.equal(sumAmount(products, "revenue"), 8299000);
+  assert.deepEqual(analyticsMock.buildMockProducts({ range: AUGUST_RANGE }).items, products);
 
   [products, brands, suppliers].forEach((items) => {
     items.forEach((item, index) => {
@@ -770,8 +1169,10 @@ test("Gastos tab renders expense KPIs, composition, chart and category ranking",
   const html = renderAnalytics("ready", { initialActiveTabIndex: 2 });
 
   assert.match(html, /Gasto neto/);
-  assert.match(html, /Pagado/);
-  assert.match(html, /Pendiente/);
+  assert.match(html, /Pagado en el período/);
+  assert.match(html, /De gastos anulados al cierre/);
+  assert.match(html, /Pendiente de altas al corte/);
+  assert.match(html, /gastos dados de alta en el período y vigentes al cierre/);
   assert.match(html, /Composición de gastos/);
   assert.match(html, /Gastos registrados/);
   assert.match(html, /Anulaciones/);
@@ -792,6 +1193,8 @@ test("expense analytics computes net expense from createdAt and cancelledAt even
   assert.equal(septemberCancellationEvent.registeredAmount, 0);
   assert.equal(septemberCancellationEvent.cancellationsAmount, 203000);
   assert.equal(septemberCancellationEvent.netExpense, -203000);
+  assert.equal(septemberCancellationEvent.paidAmount, 0);
+  assert.equal(septemberCancellationEvent.pendingAmount, 0);
 });
 
 test("expense analytics derives paid and pending historically from paymentHistory dates", () => {
@@ -807,6 +1210,102 @@ test("expense analytics derives paid and pending historically from paymentHistor
   assert.equal(partialPending.pendingAmount, 30000);
   assert.match(mockSource, /Object\.values\(expense\.paymentHistory \?\? \{\}\)/);
   assert.doesNotMatch(mockSource, /item\.paymentHistory\.filter/);
+});
+
+test("expense payments and pending balances cover unpaid, partially paid and fully paid registrations", () => {
+  const range = { from: "2026-11-01", to: "2026-11-04" };
+  const expenses = analyticsMock.buildMockExpenses({ range });
+  assert.equal(expenses.registeredAmount, 60000);
+  assert.equal(expenses.paidAmount, 35000);
+  assert.equal(expenses.pendingAmount, 25000);
+
+  for (const [category, paidAmount, pendingAmount, state] of [
+    ["Insumos operativos", 0, 10000, "PENDING"],
+    ["Servicios", 5000, 15000, "PENDING"],
+    ["Logistica", 30000, 0, "PAID"],
+  ]) {
+    const detail = analyticsMock.buildMockExpenseCategoryDetails({ category, range });
+    assert.equal(detail.paidAmount, paidAmount, category);
+    assert.equal(detail.pendingAmount, pendingAmount, category);
+    assert.equal(detail.items.find(({ eventLabel }) => eventLabel === "Alta").state, state, category);
+  }
+});
+
+test("expense analytics keeps disbursements for cancelled expenses with no, partial and full payment", () => {
+  const range = EXPENSE_CANCELLED_RANGE;
+  const expenses = analyticsMock.buildMockExpenses({ range });
+  assert.equal(expenses.registeredAmount, 150000);
+  assert.equal(expenses.cancellationsAmount, 150000);
+  assert.equal(expenses.netExpense, 0);
+  assert.equal(expenses.paidAmount, 72000);
+  assert.equal(expenses.cancelledExpensesPaidAmount, 72000);
+  assert.equal(expenses.pendingAmount, 0);
+
+  for (const [category, paidAmount] of [["Mantenimiento", 0], ["Alquiler", 12000], ["Servicios", 60000]]) {
+    const detail = analyticsMock.buildMockExpenseCategoryDetails({ category, range });
+    const totals = expenses.categories.find(({ name }) => name === category);
+    assert.equal(detail.total, 0, category);
+    assert.equal(detail.paidAmount, paidAmount, category);
+    assert.equal(detail.cancelledExpensesPaidAmount, paidAmount, category);
+    assert.equal(totals.cancelledExpensesPaidAmount, paidAmount, category);
+    assert.ok(detail.items.every(({ state, pendingAmount }) => state === "CANCELLED" && pendingAmount === 0), category);
+  }
+});
+
+test("expense analytics separates registration, payment and cancellation across periods", () => {
+  const registrationRange = { from: "2026-11-10", to: "2026-11-11" };
+  const cancellationRange = { from: "2026-11-20", to: "2026-11-20" };
+  const registered = analyticsMock.buildMockExpenses({ range: registrationRange });
+  const paid = analyticsMock.buildMockExpenses({ range: EXPENSE_PAYMENT_ONLY_RANGE });
+  const cancelled = analyticsMock.buildMockExpenses({ range: cancellationRange });
+
+  assert.equal(registered.registeredAmount, 150000);
+  assert.equal(registered.paidAmount, 0);
+  assert.equal(registered.pendingAmount, 150000);
+  assert.equal(paid.registeredAmount, 0);
+  assert.equal(paid.paidAmount, 72000);
+  assert.equal(paid.cancelledExpensesPaidAmount, 0);
+  assert.equal(paid.pendingAmount, 0);
+  assert.equal(cancelled.registeredAmount, 0);
+  assert.equal(cancelled.netExpense, -150000);
+  assert.equal(cancelled.paidAmount, 0);
+  assert.equal(cancelled.pendingAmount, 0);
+
+  const rental = analyticsMock.buildMockExpenseCategoryDetails({ category: "Alquiler", range: EXPENSE_PAYMENT_ONLY_RANGE });
+  assert.equal(rental.total, 0);
+  assert.deepEqual(rental.items.map(({ date, eventLabel, paidAmount, state }) => [date, eventLabel, paidAmount, state]),
+    [["2026-11-12", "Pago", 12000, "PENDING"]]);
+  const overview = analyticsMock.buildMockOverview({ range: cancellationRange });
+  assert.equal(overview.kpis.netExpense.value, cancelled.netExpense);
+  assert.equal(cancelled.timeseries[0].netExpense, cancelled.netExpense);
+
+  const priorRegistration = analyticsMock.buildMockExpenses({ range: { from: "2026-05-05", to: "2026-05-11" } });
+  assert.equal(priorRegistration.registeredAmount, 0);
+  assert.equal(priorRegistration.paidAmount, 78000);
+});
+
+test("expense analytics keeps the pending balance for a historical cutoff before cancellation", () => {
+  const range = { from: "2026-11-10", to: "2026-11-14" };
+  const expenses = analyticsMock.buildMockExpenses({ range });
+  assert.equal(expenses.cancellationsAmount, 0);
+  assert.equal(expenses.paidAmount, 72000);
+  assert.equal(expenses.cancelledExpensesPaidAmount, 0);
+  assert.equal(expenses.pendingAmount, 78000);
+
+  const rental = analyticsMock.buildMockExpenseCategoryDetails({ category: "Alquiler", range });
+  assert.equal(rental.pendingAmount, 38000);
+  assert.ok(rental.items.every(({ state }) => state === "PENDING"));
+});
+
+test("expense activity remains visible in summary when payments exist or net expenses cancel out", () => {
+  assert.doesNotMatch(renderAnalytics("expensePaymentsOnly"), /No hay datos para este período/);
+  assert.doesNotMatch(renderAnalytics("expenseCancelled"), /No hay datos para este período/);
+  const paymentHtml = renderAnalytics("expensePaymentsOnly", { initialActiveTabIndex: 2 });
+  assert.match(paymentHtml, /Ver gastos de Alquiler/);
+  assert.match(paymentHtml, /No hay altas ni anulaciones para graficar en este período/);
+  const cancelledHtml = renderAnalytics("expenseCancelled", { initialActiveTabIndex: 2 });
+  assert.match(cancelledHtml, /De gastos anulados al cierre: (?:<!-- -->)?\$\s?72\.000,00/);
+  assert.match(cancelledHtml, /data-expense-tooltip-cancellations="150000"[^>]*data-expense-tooltip-net="-150000"/);
 });
 
 test("expense paymentHistory mocks use object shape and are normalized by values", () => {
@@ -843,11 +1342,9 @@ test("expense category drill-down exposes historical rows and state", () => {
   const cancellation = analyticsMock.buildMockExpenseCategoryDetails({ category: "Alquiler", range: { from: "2026-09-05", to: "2026-09-05" } });
 
   assert.equal(services.total, 196000);
-  assert.equal(services.items.length, 3);
-  services.items.forEach((item) => {
-    assert(item.state);
-    assert.equal(item.paidAmount + item.pendingAmount, item.amount);
-  });
+  assert.equal(services.items.filter(({ eventLabel }) => eventLabel === "Alta").length, 3);
+  assert.deepEqual(services.items.filter(({ eventLabel }) => eventLabel === "Pago").map(({ date, paidAmount }) => [date, paidAmount]),
+    [["2026-08-01", 46000], ["2026-08-10", 30000]]);
   assert.deepEqual(cancellation.items.map(({ amount, state }) => [amount, state]), [[-203000, "CANCELLED"]]);
 });
 
@@ -871,17 +1368,16 @@ test("expense category details reconcile with dashboard category total", () => {
   assert.equal(servicesCategory.amount, 196000);
   assert.equal(details.total, servicesCategory.amount);
   assert.equal(sumAmount(details.items), details.total);
-  assert.equal(sumAmount(details.items, "paidAmount") + sumAmount(details.items, "pendingAmount"), details.total);
-  details.items.forEach((item) => {
-    assert.equal(item.pendingAmount, item.amount - item.paidAmount);
-  });
+  assert.equal(sumAmount(details.items, "paidAmount"), servicesCategory.paidAmount);
+  assert.equal(sumAmount(details.items, "pendingAmount"), servicesCategory.pendingAmount);
 });
 
 test("expense category details respect the applied range argument", () => {
   const details = analyticsMock.buildMockExpenseCategoryDetails({ category: "Servicios", range: AUGUST_FIRST_DAYS_RANGE });
 
-  assert.deepEqual(details.items.map(({ name, amount }) => [name, amount]), [
-    ["Internet oficina", 46000],
+  assert.deepEqual(details.items.map(({ name, eventLabel, amount, paidAmount }) => [name, eventLabel, amount, paidAmount]), [
+    ["Internet oficina", "Alta", 46000, 0],
+    ["Internet oficina", "Pago", 0, 46000],
   ]);
 });
 
@@ -946,14 +1442,15 @@ test("kpi info tooltips and chart tooltip data are exposed", () => {
 
   [
     "Importe total vendido en el período seleccionado.",
-    "Ventas menos el costo histórico de los productos vendidos.",
-    "Gastos registrados en el período menos anulaciones registradas en el período.",
+    "Margen histórico de confirmaciones menos margen histórico de anulaciones del período.",
+    "Importe de altas por fecha de alta menos importe de anulaciones por fecha de anulación dentro del período.",
   ].forEach((copy) => assert.match(html, new RegExp(copy.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))));
 
   [
     "Número de ventas registradas en el período.",
-    "Importe promedio por cada venta del período.",
-    "Porcentaje de las ventas que queda luego del costo de los productos.",
+    "Importe de confirmaciones dividido por la cantidad de confirmaciones del período.",
+    "Ventas netas divididas por la cantidad de confirmaciones del período. Incluye cancelaciones y puede ser negativo.",
+    "Margen ajustado dividido por la facturación neta con costo histórico. Requiere una base positiva.",
   ].forEach((copy) => assert.match(salesHtml, new RegExp(copy.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))));
 
   assert.match(html, /data-business-tooltip-date=/);

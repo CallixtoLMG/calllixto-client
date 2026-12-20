@@ -94,9 +94,9 @@ const analyticsKpiFormatters = {
   [ANALYTICS_KPI_FORMATS.PERCENT]: formatPercent,
 };
 
-export const analyticsKpiConfig = ANALYTICS_KPI_CONFIG.map(({ formatKey, ...config }) => ({
+export const analyticsKpiConfig = ANALYTICS_KPI_CONFIG.map((config) => ({
   ...config,
-  format: analyticsKpiFormatters[formatKey],
+  format: analyticsKpiFormatters[config.formatKey],
 }));
 
 export const analyticsSummaryKpiConfig = ANALYTICS_SUMMARY_KPI_KEYS.map((key) => {
@@ -119,11 +119,22 @@ export const analyticsSalesKpiConfig = analyticsKpiConfig.filter(({ key }) => AN
 
 export const analyticsExpenseKpiConfig = analyticsKpiConfig.filter(({ key }) => ANALYTICS_EXPENSE_KPI_KEYS.includes(key));
 
-export const getChangeDisplay = ({ metric, changeKey, isPercentagePoints }) => {
-  const rawValue = Number(metric?.[changeKey] ?? 0);
+export const getChangeDisplay = ({ metric, changeKey, isPercentagePoints, formatKey }) => {
+  const isMonetary = formatKey === ANALYTICS_KPI_FORMATS.PRICE && !isPercentagePoints;
+  if (isMonetary && (!Number.isFinite(metric?.value) || !Number.isFinite(metric?.previousValue) || metric.previousValue === 0)) return null;
+
+  const showAmount = isMonetary && metric.previousValue < 0;
+  const rawValue = showAmount
+    ? Number((metric.value - metric.previousValue).toFixed(2))
+    : metric?.[changeKey];
+  if (!Number.isFinite(rawValue)) return null;
+
+  const sign = rawValue > 0 ? "+" : "";
   const value = isPercentagePoints
     ? formatPoints(rawValue)
-    : `${rawValue > 0 ? "+" : ""}${getFormatedNumber(rawValue)}%`;
+    : showAmount
+      ? `${sign}${getFormatedPrice(rawValue)}`
+      : `${sign}${getFormatedNumber(rawValue)}%`;
 
   return {
     value,

@@ -46,18 +46,20 @@ const Kpis = ({ overview, isLoading, error, config = analyticsKpiConfig, columns
 
   return (
     <KpiGrid $columns={columns}>
-      {config.map(({ key, label, tooltip, format, changeKey, previousLabel, previousLabelPosition, higherIsPositive, isPercentagePoints, secondaryMetric }) => {
+      {config.map(({ key, label, tooltip, format, formatKey, changeKey, previousLabel, previousLabelPosition, higherIsPositive, isPercentagePoints, secondaryMetric }) => {
         const metric = overview?.kpis?.[key];
         const isAvailable = metric?.isAvailable !== false;
-        const change = getChangeDisplay({ metric, changeKey, isPercentagePoints });
-        const positive = getChangeIsPositive({ change, higherIsPositive });
+        const change = isAvailable ? getChangeDisplay({ metric, changeKey, isPercentagePoints, formatKey }) : null;
+        const positive = change && getChangeIsPositive({ change, higherIsPositive });
         const secondary = secondaryMetric ? overview?.kpis?.[secondaryMetric.key] : null;
         const secondaryIsAvailable = isAvailable && secondary?.isAvailable !== false && secondary?.value !== null && secondary?.value !== undefined;
         const tooltipContent = buildTooltipContent({
           tooltip,
           metricTooltip: metric?.tooltip,
         });
-        const previousValue = isAvailable ? format(metric?.previousValue ?? 0) : "Sin datos";
+        const previousValue = isAvailable && Number.isFinite(metric?.previousValue)
+          ? format(metric.previousValue)
+          : "Sin datos";
 
         return (
           <KpiCard key={key}>
@@ -85,13 +87,13 @@ const Kpis = ({ overview, isLoading, error, config = analyticsKpiConfig, columns
               </KpiValue>
             </div>
             <KpiFooter>
-              <ChangePill $positive={positive} $neutral={!isAvailable}>
-                {isAvailable ? (
+              <ChangePill $positive={positive} $neutral={!change}>
+                {change ? (
                   <>
                     <span aria-hidden="true">{change.direction === "up" ? "↑" : "↓"}</span>
                     {change.value}
                   </>
-                ) : "Sin datos"}
+                ) : "Sin base comparativa"}
               </ChangePill>
               <PreviousValue>
                 {previousLabelPosition === "prefix"
